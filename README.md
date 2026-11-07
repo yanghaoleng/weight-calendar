@@ -98,3 +98,5 @@ npm run build
 源码公开，使用 [PolyForm Noncommercial License 1.0.0](LICENSE)。个人、教育、研究和非商业用途可按许可条款使用、修改和分发；商业使用未被授权。这是“源码可用的非商业许可”，不是 OSI 定义的开源许可。
 
 Lora 与 Fredoka 字体使用 SIL Open Font License 1.1；Calligraph、Motion 与 UI SFX 代码使用 MIT License，UI SFX 音频使用 CC0 1.0。完整第三方声明见 [`public/THIRD_PARTY_NOTICES.txt`](public/THIRD_PARTY_NOTICES.txt)。
+
+`vendor/fontTools/` 内的 FontTools 4.65.0 保留上游 MIT 许可证及组件级第三方条款，见 [`vendor/fontTools/LICENSE`](vendor/fontTools/LICENSE) 和 [`vendor/fontTools/LICENSE.external`](vendor/fontTools/LICENSE.external)。它们不改用本项目的 PolyForm 许可证。

@@ -125,3 +125,22 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+
+FontTools 4.65.0 (vendored font tooling)
+Location: vendor/fontTools/, including the checked-in Python/C sources and
+CPython 3.14 macOS extension binaries. The version is recorded in
+vendor/fontTools/__init__.py.
+Source release: https://github.com/fonttools/fonttools/tree/4.65.0
+Release commit: 656f89dbf2026a7225aafba4fa11218210a765f5
+FontTools' main license is MIT, Copyright (c) 2017 Just van Rossum.
+The complete, unmodified upstream texts are retained at:
+  vendor/fontTools/LICENSE
+  vendor/fontTools/LICENSE.external
+These notices apply to FontTools and its included third-party components,
+not to the Weight Calendar project as a whole. LICENSE.external contains
+component-specific terms, including Adobe AGL/AGLFN (BSD-3-Clause), cu2qu
+(Apache-2.0), and PyFilesystem2-derived code (MIT). It is preserved in full;
+its references to upstream test fonts do not assert that those fonts are
+included in this repository. Existing per-file copyright notices remain.
+Do not apply the project's PolyForm license in place of these upstream terms.
