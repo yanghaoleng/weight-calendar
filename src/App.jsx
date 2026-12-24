@@ -72,6 +72,7 @@ import {
   nextWeightInputValue,
   swipeDeleteCount as calculateSwipeDeleteCount,
 } from "./lib/weight-input.js";
+import AdminOverview from "./AdminOverview.jsx";
 import AdminAnalytics from "./AdminAnalytics.jsx";
 import AdminVisits, { AdminUserModal } from "./AdminVisits.jsx";
 import { BehaviorTracking } from "./lib/behavior-tracking.jsx";
@@ -135,7 +136,8 @@ const PASSCODE_LENGTHS = [4, 6];
 const LOCAL_DATA_KEY = "weight-calendar:local-data:v1";
 const AI_REPORT_CACHE_PREFIX = "weight-calendar:ai-report:v1:";
 const AI_REPORT_PLAN_DAYS = 84;
-const MIN_TARGET_WEIGHT_GRAMS = 60_000;
+const MIN_TARGET_WEIGHT_GRAMS = 40_000;
+const MIN_UNSAVED_TARGET_SEED_GRAMS = 60_000; // Preserve the existing initial slider value.
 const MAX_TARGET_WEIGHT_GRAMS = 300_000;
 const ABOUT_POSITION_REVEAL_INTERVAL_MS = 24;
 const ABOUT_POSITION_REVEAL_DELAY_MS = 120;
@@ -1140,19 +1142,19 @@ function AccessPanel({ onClose, onSuccess }) {
   );
 }
 
-function WeightKeypad({ value, maximum, onChange, replaceOnNextInput, onInputStarted, disabled }) {
+function WeightKeypad({ value, maximum, onChange, replaceOnNextInput, onInputStarted, disabled, decimalPlaces = 2, label }) {
   const { t } = useI18n();
   const push = (key) => {
-    const nextValue = nextWeightInputValue(value, key, maximum, replaceOnNextInput);
+    const nextValue = nextWeightInputValue(value, key, maximum, replaceOnNextInput, decimalPlaces);
     if (replaceOnNextInput) onInputStarted();
     onChange(nextValue);
   };
 
   const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "delete"];
   return (
-    <div className="weight-keypad" role="group" tabIndex={-1} aria-label={t("weightKeypad")}>
+    <div className="weight-keypad" role="group" tabIndex={-1} aria-label={label || t("weightKeypad")}>
       {keys.map((key) => (
-        <button disabled={disabled} data-sfx={key === "delete" ? "deselect" : "typing"} id={`weight-key-${key === "." ? "decimal" : key}`} key={key} type="button" onClick={() => push(key)} aria-label={key === "delete" ? t("deleteDigit") : key}>
+        <button disabled={disabled || (key === "." && decimalPlaces === 0)} data-sfx={key === "delete" ? "deselect" : "typing"} id={`weight-key-${key === "." ? "decimal" : key}`} key={key} type="button" onClick={() => push(key)} aria-label={key === "delete" ? t("deleteDigit") : key}>
           {key === "delete" ? <Backspace /> : key}
         </button>
       ))}
@@ -1160,26 +1162,27 @@ function WeightKeypad({ value, maximum, onChange, replaceOnNextInput, onInputSta
   );
 }
 
-function WeightSheet({ date, existingGrams, unit, busy, onCancel, onSave }) {
+function WeightSheet({ date, existingGrams, unit, busy, onCancel, onSave, target = false, numeric = null }) {
   const { language, t } = useI18n();
   const normalizedUnit = normalizeWeightUnit(unit);
-  const unitSymbol = weightUnitSymbol(normalizedUnit);
-  const maximum = maximumWeightInput(normalizedUnit);
-  const initialValue = existingGrams ? formatWeight(existingGrams, normalizedUnit) : "";
+  const unitSymbol = numeric ? numeric.unit : weightUnitSymbol(normalizedUnit);
+  const maximumGrams = target ? MAX_TARGET_WEIGHT_GRAMS : 999000;
+  const minimumGrams = target ? MIN_TARGET_WEIGHT_GRAMS : 100;
+  const maximum = numeric ? numeric.maximum : maximumWeightInput(normalizedUnit, maximumGrams);
+  const initialValue = numeric ? String(numeric.value) : (existingGrams ? formatWeight(existingGrams, normalizedUnit) : "");
   const [value, setValue] = useState(initialValue);
-  const [replaceOnNextInput, setReplaceOnNextInput] = useState(Boolean(existingGrams));
+  const [replaceOnNextInput, setReplaceOnNextInput] = useState(Boolean(numeric || existingGrams));
   const [previewDeleteCount, setPreviewDeleteCount] = useState(0);
   const [displayGestureAxis, setDisplayGestureAxis] = useState(null);
   const displayGestureRef = useRef(null);
   const weightValueRef = useRef(null);
   const unitValue = Number(value);
-  const isClearing = value !== "" && unitValue === 0;
+  const isClearing = !target && !numeric && value !== "" && unitValue === 0;
   const weightGrams = unitToGrams(unitValue, normalizedUnit);
   const valid = value !== ""
     && Number.isFinite(unitValue)
     && unitValue <= maximum
-    && weightGrams <= 999000
-    && (weightGrams === 0 || weightGrams >= 100);
+    && (numeric ? unitValue >= numeric.minimum : (weightGrams <= maximumGrams && (isClearing || weightGrams >= minimumGrams)));
   const closeFromDrag = (_, info) => {
     if (info.offset.y > 92 || info.velocity.y > 680) {
       playSfx("swipe");
@@ -1313,7 +1316,7 @@ function WeightSheet({ date, existingGrams, unit, busy, onCancel, onSave }) {
         <button disabled={busy} data-sfx="close" type="button" className="close-button" aria-label={t("close")} onClick={onCancel}><X /></button>
         <div className="sheet-handle" aria-hidden="true" />
         <h2 id="weight-title">
-          {`${existingGrams ? t("editRecord") : t("record")}: ${formatLocaleDate(date, language, { short: true })}`}
+          {numeric ? numeric.label : (target ? t("targetWeight") : `${existingGrams ? t("editRecord") : t("record")}: ${formatLocaleDate(date, language, { short: true })}`)}
         </h2>
         <div className="weight-display" aria-live="polite">
           <motion.strong
@@ -1347,6 +1350,8 @@ function WeightSheet({ date, existingGrams, unit, busy, onCancel, onSave }) {
           disabled={busy}
           value={value}
           maximum={maximum}
+          decimalPlaces={numeric ? numeric.decimalPlaces : 2}
+          label={numeric?.label}
           onChange={setValue}
           replaceOnNextInput={replaceOnNextInput}
           onInputStarted={() => setReplaceOnNextInput(false)}
@@ -1356,10 +1361,10 @@ function WeightSheet({ date, existingGrams, unit, busy, onCancel, onSave }) {
           id="weight-save"
           className="primary-button sheet-save"
           disabled={!valid || busy}
-          onClick={() => onSave({ date, weightGrams: isClearing ? 0 : weightGrams })}
+          onClick={() => onSave(numeric ? { numericValue: unitValue } : { date, weightGrams: isClearing ? 0 : weightGrams })}
         >
           {isClearing ? <Trash /> : <Check />}
-          {busy ? (isClearing ? t("clearing") : t("saving")) : (isClearing ? t("clearDay") : t("saveWeight"))}
+          {busy ? (isClearing ? t("clearing") : t("saving")) : (isClearing ? t("clearDay") : t(target || numeric ? "save" : "saveWeight"))}
         </button>
       </motion.section>
     </motion.div>
@@ -2301,24 +2306,62 @@ function bodyFatEstimate(value, t) {
   return t("high");
 }
 
-function ProfileSlider({ id, label, value, minimum, maximum, unit, onChange, step = 1, displayValue = value }) {
+function PreciseProfileRow({ id, label, value, displayValue = value, symbol, minimum, maximum, onChange, onEdit }) {
+  const sliderValue = Math.min(maximum, Math.max(minimum, Math.round(value)));
+  const pointerRef = useRef(null);
+  const updateInteger = (nextValue) => {
+    onChange(Math.min(maximum, Math.max(minimum, Math.round(nextValue))));
+  };
+  const start = (event) => {
+    if (event.button > 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    pointerRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY, dragging: false, vertical: false };
+    try { event.currentTarget.setPointerCapture(event.pointerId); } catch {}
+  };
+  const move = (event) => {
+    const pointer = pointerRef.current;
+    if (!pointer || pointer.id !== event.pointerId || pointer.vertical) return;
+    const dx = Math.abs(event.clientX - pointer.x), dy = Math.abs(event.clientY - pointer.y);
+    if (!pointer.dragging) {
+      if (dy > 8 && dy > dx * 1.15) { pointer.vertical = true; return; }
+      if (dx < 6) return;
+      pointer.dragging = true;
+    }
+    event.preventDefault();
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const fraction = Math.min(1, Math.max(0, (event.clientX - bounds.left - 8) / Math.max(1, bounds.width - 16)));
+    updateInteger(minimum + fraction * (maximum - minimum));
+  };
+  const end = (event) => {
+    const pointer = pointerRef.current;
+    if (!pointer || pointer.id !== event.pointerId) return;
+    pointerRef.current = null;
+    try { event.currentTarget.releasePointerCapture(event.pointerId); } catch {}
+    if (!pointer.dragging && !pointer.vertical) onEdit();
+  };
   return (
-    <label className="profile-slider" htmlFor={id}>
-      <span><b>{label}</b><strong>{displayValue}<small>{unit}</small></strong></span>
-      <input
-        id={id}
-        type="range"
-        min={minimum}
-        max={maximum}
-        step={step}
-        value={value}
-        onChange={(event) => {
-          playSfx("volume-change");
-          onChange(Number(event.target.value));
-        }}
+    <div className="profile-slider profile-slider-target" onClick={onEdit}>
+      <button type="button" className="profile-target-trigger" onClick={(event) => { event.stopPropagation(); onEdit(); }} aria-label={label + " " + displayValue + " " + symbol}>
+        <b>{label}</b><strong>{displayValue}<small>{symbol}</small></strong>
+      </button>
+      <input id={id} type="range" min={minimum} max={maximum} step={1} value={sliderValue}
+        aria-label={label} aria-valuetext={displayValue + " " + symbol}
+        onPointerDown={start} onPointerMove={move} onPointerUp={end} onPointerCancel={() => { pointerRef.current = null; }}
+        onClick={(event) => event.stopPropagation()}
+        onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onEdit(); } }}
+        onChange={(event) => { if (!pointerRef.current) { playSfx("volume-change"); updateInteger(Number(event.target.value)); } }}
       />
-    </label>
+    </div>
   );
+}
+
+function TargetWeightRow({ label, grams, unit, onChange, onEdit }) {
+  return <PreciseProfileRow id="target-weight-slider" label={label} value={gramsToUnit(grams, unit)}
+    displayValue={formatWeight(grams, unit)} symbol={weightUnitSymbol(unit)}
+    minimum={Math.ceil(gramsToUnit(MIN_TARGET_WEIGHT_GRAMS, unit))}
+    maximum={Math.floor(gramsToUnit(MAX_TARGET_WEIGHT_GRAMS, unit))}
+    onChange={(next) => onChange(unitToGrams(next, unit))} onEdit={onEdit} />;
 }
 
 function dateKeyToUtcTime(dateKey) {
@@ -2544,7 +2587,7 @@ function AIAnalysisPage({ data, onBack, onAnalyze }) {
       MIN_TARGET_WEIGHT_GRAMS,
       data.account.targetWeightGrams
         || data.account.aiReport?.goal?.targetWeightKg * 1000
-        || latestWeightGrams - 3000,
+        || Math.max(MIN_UNSAVED_TARGET_SEED_GRAMS, latestWeightGrams - 3000),
     ),
   ));
   const [targetBodyFatPercent, setTargetBodyFatPercent] = useState(
@@ -2557,9 +2600,7 @@ function AIAnalysisPage({ data, onBack, onAnalyze }) {
   const [busy, setBusy] = useState(false);
   const [limitReached, setLimitReached] = useState(() => aiLimitReachedToday(data.account.aiReport));
   const [isLeaving, setIsLeaving] = useState(false);
-  const targetWeightValue = Number(gramsToUnit(targetWeightGrams, normalizedUnit).toFixed(1));
-  const minimumTargetWeight = Number(gramsToUnit(MIN_TARGET_WEIGHT_GRAMS, normalizedUnit).toFixed(1));
-  const maximumTargetWeight = Number(gramsToUnit(MAX_TARGET_WEIGHT_GRAMS, normalizedUnit).toFixed(1));
+  const [preciseField, setPreciseField] = useState(null);
   const inputSignature = useMemo(
     () => buildAiInputSignature(data, { heightCm, bodyFatPercent, targetWeightGrams, targetBodyFatPercent }),
     [bodyFatPercent, data, heightCm, targetBodyFatPercent, targetWeightGrams],
@@ -2656,35 +2697,33 @@ function AIAnalysisPage({ data, onBack, onAnalyze }) {
             <div><h2 id="ai-profile-title">{t("aiProfile")}</h2></div>
           </div>
           <div className="profile-sliders">
-            <ProfileSlider id="height-slider" label={t("height")} value={heightCm} minimum={120} maximum={230} unit="cm" onChange={setHeightCm} />
-            <ProfileSlider
+            <PreciseProfileRow id="height-slider" label={t("height")} value={heightCm} minimum={120} maximum={230} symbol="cm" onChange={setHeightCm} onEdit={() => { if (!busy) setPreciseField("height"); }} />
+            <PreciseProfileRow
               id="body-fat-slider"
               label={`${t("bodyFat")} · ${bodyFatEstimate(bodyFatPercent, t)}`}
               value={bodyFatPercent}
               minimum={3}
               maximum={60}
-              unit="%"
+              symbol="%"
               onChange={setBodyFatPercent}
+              onEdit={() => { if (!busy) setPreciseField("bodyFat"); }}
             />
-            <ProfileSlider
-              id="target-weight-slider"
+            <TargetWeightRow
               label={t("targetWeight")}
-              value={targetWeightValue}
-              minimum={minimumTargetWeight}
-              maximum={maximumTargetWeight}
-              step="0.1"
-              displayValue={formatWeight(targetWeightGrams, normalizedUnit)}
-              unit={unitSymbol}
-              onChange={(value) => setTargetWeightGrams(unitToGrams(value, normalizedUnit))}
+              grams={targetWeightGrams}
+              unit={normalizedUnit}
+              onChange={setTargetWeightGrams}
+              onEdit={() => { if (!busy) setPreciseField("targetWeight"); }}
             />
-            <ProfileSlider
+            <PreciseProfileRow
               id="target-body-fat-slider"
               label={t("targetBodyFat")}
               value={targetBodyFatPercent}
               minimum={3}
               maximum={60}
-              unit="%"
+              symbol="%"
               onChange={setTargetBodyFatPercent}
+              onEdit={() => { if (!busy) setPreciseField("targetBodyFat"); }}
             />
           </div>
           {!hasReport && analyzeControls}
@@ -2713,6 +2752,27 @@ function AIAnalysisPage({ data, onBack, onAnalyze }) {
           </motion.section>
         )}
       </div>
+      <AnimatePresence>
+        {preciseField === "targetWeight" && (
+          <WeightSheet key="targetWeight" target existingGrams={targetWeightGrams} unit={normalizedUnit} busy={false}
+            onCancel={() => setPreciseField(null)}
+            onSave={({ weightGrams }) => { setTargetWeightGrams(weightGrams); setPreciseField(null); }}
+          />
+        )}
+        {preciseField && preciseField !== "targetWeight" && (
+          <WeightSheet key={preciseField} numeric={preciseField === "height"
+              ? { label: t("height"), value: heightCm, unit: "cm", minimum: 120, maximum: 230, decimalPlaces: 0 }
+              : { label: t(preciseField), value: preciseField === "bodyFat" ? bodyFatPercent : targetBodyFatPercent, unit: "%", minimum: 3, maximum: 60, decimalPlaces: 1 }}
+            busy={false} onCancel={() => setPreciseField(null)}
+            onSave={({ numericValue }) => {
+              if (preciseField === "height") setHeightCm(numericValue);
+              else if (preciseField === "bodyFat") setBodyFatPercent(numericValue);
+              else setTargetBodyFatPercent(numericValue);
+              setPreciseField(null);
+            }}
+          />
+        )}
+      </AnimatePresence>
     </motion.main>
   );
 }
@@ -4956,6 +5016,7 @@ function AdminUserTable({ users, today, query = "", onOpenDetail, onRemarkSaved 
 function AdminDashboard({
   data,
   onRefresh,
+  onOverview,
   onLogout,
   refreshing,
   snapshotAction,
@@ -4973,6 +5034,7 @@ function AdminDashboard({
       <header className="admin-header">
         <div><span>体重日历</span><h1>数据后台</h1></div>
         <div className="admin-header-actions">
+          <button type="button" className="admin-secondary" onClick={onOverview}>返回用户概览</button>
           <input className="admin-header-search" type="search" value={searchQuery} placeholder="搜索用户" aria-label="搜索昵称、备注名或用户 ID" onChange={(event) => setSearchQuery(event.target.value)} />
           <button data-sfx="retry" type="button" className="admin-secondary" onClick={onRefresh} disabled={refreshing}>{refreshing ? "刷新中" : "刷新"}</button>
           <button data-sfx="lock" type="button" className="admin-secondary" onClick={onLogout}>退出</button>
@@ -5020,6 +5082,8 @@ function AdminApp() {
   const [status, setStatus] = useState("loading");
   const [password, setPassword] = useState("");
   const [dashboard, setDashboard] = useState(null);
+  const [overview, setOverview] = useState(null);
+  const [view, setView] = useState("overview");
 
   const handleRemarkSaved = (type, userId, remarkName) => {
     setDashboard((current) => {
@@ -5049,6 +5113,39 @@ function AdminApp() {
     robots.content = "noindex,nofollow,noarchive";
   }, []);
 
+  const loadOverview = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await api("/api/admin/overview");
+      setOverview(result);
+      setStatus("ready");
+    } catch (requestError) {
+      if (requestError.status === 401) {
+        setOverview(null);
+        setDashboard(null);
+        setStatus("locked");
+      } else {
+        setError("无法读取用户概览，请重试。");
+        setStatus("overview-error");
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openOverview = () => {
+    setView("overview");
+    setDashboard(null);
+    setSnapshotNotice(null);
+    void loadOverview();
+  };
+
+  const openOperations = () => {
+    setView("operations");
+    void loadDashboard();
+  };
+
   const loadDashboard = async () => {
     setBusy(true);
     setError("");
@@ -5068,7 +5165,7 @@ function AdminApp() {
   };
 
   useEffect(() => {
-    void loadDashboard();
+    void loadOverview();
   }, []);
 
   const login = async (candidate) => {
@@ -5078,9 +5175,10 @@ function AdminApp() {
     try {
       const result = await api("/api/admin/session", {
         method: "POST",
-        body: JSON.stringify({ password: candidate }),
+        body: JSON.stringify({ password: candidate, view: "overview" }),
       });
-      setDashboard(result);
+      setOverview(result);
+      setView("overview");
       playSfx("unlock");
       setPassword("");
       setStatus("ready");
@@ -5156,6 +5254,8 @@ function AdminApp() {
       await api("/api/admin/session", { method: "DELETE" });
     } finally {
       setDashboard(null);
+      setOverview(null);
+      setView("overview");
       setStatus("locked");
     }
   };
@@ -5164,11 +5264,24 @@ function AdminApp() {
     return <main className="admin-login"><div className="admin-login-card"><div className="loading-calendar" /><p>正在读取后台...</p></div></main>;
   }
 
-  if (status === "ready" && dashboard) {
+  if (status === "overview-error" || (status === "ready" && view === "overview")) {
+    return <AdminOverview data={overview} refresh={loadOverview} operations={openOperations}
+      logout={logout} busy={busy} error={error} />;
+  }
+
+  if (status === "ready" && view === "operations" && !dashboard) {
+    return <main className="admin-shell"><h1>用户管理与运维</h1>
+      <button type="button" className="admin-secondary" onClick={openOverview}>返回用户概览</button>
+      {error ? <p role="alert">{error}</p> : <p>正在读取运维工具...</p>}
+    </main>;
+  }
+
+  if (status === "ready" && view === "operations" && dashboard) {
     return (
       <AdminDashboard
         data={dashboard}
         onRefresh={loadDashboard}
+        onOverview={openOverview}
         onLogout={logout}
         refreshing={busy}
         snapshotAction={snapshotAction}
@@ -5185,7 +5298,7 @@ function AdminApp() {
       <div className="admin-login-card">
         <div className="admin-lock"><LockKey /></div>
         <h1>数据后台</h1>
-        <p>输入管理密码后查看注册与未注册用户、体重记录、注销归档和访问数据。</p>
+        <p>输入管理密码后查看聚合用户概览。</p>
         <div className={`pin-dots ${error ? "has-error" : ""}`} aria-label={`已输入 ${password.length} 位`}>
           {Array.from({ length: 6 }, (_, index) => (
             <span key={index} className={index < password.length ? "filled" : ""} />

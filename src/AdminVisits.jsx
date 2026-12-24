@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { formatKg } from "./lib/calendar.js";
+import ChartScrubber from "./ChartScrubber.jsx";
 
 const PAGE_LABELS = { calendar: "体重日历", settings: "设置", "ai-analysis": "AI 健康建议", "cloud-sync": "云端同步", donation: "打赏作者", about: "关于与隐私" };
 const pageLabel = (key) => PAGE_LABELS[key] || key || "未知页面";
@@ -105,15 +106,26 @@ function VisitChart({ daily, activeDay, pinnedDay, onHover, onSelect, onClear })
   const padBottom = 30;
   const plotWidth = width - padLeft - padRight;
   const plotHeight = height - padTop - padBottom;
-  const maxVisits = Math.max(4, ...daily.map((item) => item.visits));
+  const maxVisits = daily.reduce((peak, item) => Math.max(peak, item.visits), 4);
   const niceMax = Math.max(4, Math.ceil((maxVisits * 1.15) / 4) * 4);
   const x = (index) => padLeft + (daily.length === 1 ? plotWidth / 2 : (index / (daily.length - 1)) * plotWidth);
   const y = (visits) => padTop + plotHeight - (visits / niceMax) * plotHeight;
   const points = daily.map((item, index) => `${x(index)},${y(item.visits)}`).join(" ");
   const labelEvery = daily.length <= 7 ? 1 : Math.ceil(daily.length / 8);
 
+  if (!daily.length) return <p className="admin-empty">暂无访问记录。</p>;
+  const plotPoints = daily.map((item, i) => ({
+    label: item.date, value: item.visits.toLocaleString("zh-CN") + " 次", x: x(i), y: y(item.visits),
+  }));
+  const pinnedIndex = daily.findIndex(item => item.date === pinnedDay);
+
   return (
-    <svg viewBox={`0 0 ${width} ${height}`} className="admin-visits-svg" role="img" aria-label="每日访问量折线图" preserveAspectRatio="xMidYMid meet">
+    <ChartScrubber label="每日访问量折线图" width={width} height={height} className="admin-visits-svg"
+      plotTop={padTop} plotBottom={height - padBottom} points={plotPoints}
+      pinnedIndex={pinnedIndex < 0 ? null : pinnedIndex}
+      onHover={i => onHover(i == null ? null : daily[i].date)}
+      onCommit={i => { if (pinnedIndex === i) onClear(); else onSelect(daily[i].date); }}
+      onClear={() => { onHover(null); onClear(); }}>
       {[0, 0.25, 0.5, 0.75, 1].map((ratio) => {
         const gridY = padTop + plotHeight - ratio * plotHeight;
         return (
@@ -124,42 +136,16 @@ function VisitChart({ daily, activeDay, pinnedDay, onHover, onSelect, onClear })
         );
       })}
       {daily.length > 1 && <polyline points={points} className="admin-visits-line" />}
-      {daily.map((item, index) => {
-        const cx = x(index);
-        const cy = y(item.visits);
-        const active = activeDay === item.date;
-        const hitWidth = Math.max(26, plotWidth / daily.length);
-        return (
-          <g key={item.date}>
-            <rect
-              x={cx - hitWidth / 2}
-              y={padTop}
-              width={hitWidth}
-              height={plotHeight}
-              fill="transparent"
-              onMouseEnter={() => onHover(item.date)}
-              onMouseLeave={() => onHover(null)}
-              onClick={(event) => {
-                event.stopPropagation();
-                if (pinnedDay === item.date) onClear(); else onSelect(item.date);
-              }}
-            />
-            <circle
-              cx={cx}
-              cy={cy}
-              r={active ? 5 : 3.5}
-              className={active ? "admin-visits-dot is-active" : "admin-visits-dot"}
-              pointerEvents="none"
-            />
-          </g>
-        );
-      })}
+      {daily.map((item, index) => daily.length <= 70 && (
+        <circle key={item.date} cx={x(index)} cy={y(item.visits)} r={activeDay === item.date ? 5 : 3.5}
+          className={activeDay === item.date ? "admin-visits-dot is-active" : "admin-visits-dot"} />
+      ))}
       {daily.map((item, index) =>
         (index % labelEvery === 0 || index === daily.length - 1) ? (
           <text key={item.date} x={x(index)} y={height - 8} className="admin-visits-x" textAnchor="middle">{item.date.slice(5)}</text>
         ) : null
       )}
-    </svg>
+    </ChartScrubber>
   );
 }
 
@@ -183,19 +169,20 @@ function WeightTrend({ records }) {
   const low = Math.min(...values);
   const high = Math.max(...values);
   const spread = Math.max(0.5, high - low);
-  const points = ordered.map((record, index) => {
-    const x = ordered.length === 1 ? 50 : 4 + (index / (ordered.length - 1)) * 92;
-    const y = 92 - ((record.weightGrams / 1000 - low) / spread) * 78;
-    return `${x},${y}`;
-  }).join(" ");
+  const plotPoints = ordered.map((record, index) => ({
+    x: ordered.length === 1 ? 50 : 4 + (index / (ordered.length - 1)) * 92,
+    y: 92 - ((record.weightGrams / 1000 - low) / spread) * 78,
+    label: record.date, value: formatKg(record.weightGrams) + " kg",
+  }));
+  const points = plotPoints.map(p => p.x + "," + p.y).join(" ");
   return (
     <div className="admin-weight-trend" aria-label={`体重趋势，共 ${ordered.length} 条记录`}>
       <div><strong>{formatKg(ordered.at(-1).weightGrams)} kg</strong><span>最新 · {ordered.at(-1).date}</span></div>
-      <svg viewBox="0 0 100 100" preserveAspectRatio="none"><polyline points={points} />{ordered.map((record, index) => {
-        const x = ordered.length === 1 ? 50 : 4 + (index / (ordered.length - 1)) * 92;
-        const y = 92 - ((record.weightGrams / 1000 - low) / spread) * 78;
-        return <circle key={`${record.date}-${record.updatedAt}`} cx={x} cy={y} r="2.4"><title>{`${record.date} · ${formatKg(record.weightGrams)} kg`}</title></circle>;
-      })}</svg>
+      <ChartScrubber width={100} height={100} plotTop={8} plotBottom={96} points={plotPoints}
+        preserveAspectRatio="none" label="该用户的体重趋势折线图">
+        <polyline points={points} />
+        {plotPoints.map((p, i) => <circle key={p.label + i} cx={p.x} cy={p.y} r="2.4" />)}
+      </ChartScrubber>
       <small>{ordered[0].date}　→　{ordered.at(-1).date}　·　{ordered.length} 条记录</small>
     </div>
   );
@@ -390,6 +377,7 @@ export default function AdminVisits({ activeUsers = [], localUsers = [], onRemar
 
   useEffect(() => {
     const onKeyDown = (event) => {
+      if (event.defaultPrevented || event.target?.matches?.("input, textarea, select, [contenteditable]")) return;
       if (event.key === "Escape") {
         setPinnedDay(null);
         setHoverDay(null);
@@ -425,7 +413,7 @@ export default function AdminVisits({ activeUsers = [], localUsers = [], onRemar
       onClick={(event) => {
         if (!pinnedDay && !hoverDay) return;
         if (event.target.closest(
-          ".admin-visits-svg, .admin-visits-tabs, .admin-visits-unpin, .admin-visit-user-list, .admin-secondary"
+          ".admin-chart-scrub, .admin-visits-tabs, .admin-visits-unpin, .admin-visit-user-list, .admin-secondary"
         )) return;
         setPinnedDay(null);
         setHoverDay(null);
@@ -459,8 +447,8 @@ export default function AdminVisits({ activeUsers = [], localUsers = [], onRemar
             ? <p className="admin-empty">读取失败，请刷新重试</p>
             : !daily
               ? <p className="admin-empty">读取中…</p>
-              : <VisitChart daily={daily} activeDay={activeDay} pinnedDay={pinnedDay} onHover={setHoverDay} onSelect={setPinnedDay} onClear={() => setPinnedDay(null)} />}
-          {daily && <p className="admin-visits-chart-note">悬停圆点实时查看该天用户；点击固定当天焦点后可悬停用户查看详情，按 Esc 或点击空白处解除固定。</p>}
+              : <VisitChart key={range} daily={daily} activeDay={activeDay} pinnedDay={pinnedDay} onHover={setHoverDay} onSelect={setPinnedDay} onClear={() => setPinnedDay(null)} />}
+          {daily && <p className="admin-visits-chart-note">按住或拖动查看数值，松手选中日期；鼠标也可悬停，键盘用方向键选点、回车固定。</p>}
         </div>
         <aside className="admin-visits-side">
           <div className="admin-visits-side-head">
@@ -468,7 +456,7 @@ export default function AdminVisits({ activeUsers = [], localUsers = [], onRemar
             {pinnedDay && <button type="button" className="admin-secondary admin-visits-unpin" onClick={() => setPinnedDay(null)}>取消固定</button>}
           </div>
           {!activeDay
-            ? <p className="admin-empty">悬停或点击折线图上的圆点，查看当天访问过的用户。</p>
+            ? <p className="admin-empty">在折线图上选择日期，查看当天访问过的用户。</p>
             : visitorsError
               ? <p className="admin-empty">读取失败，请刷新重试</p>
               : !visitors

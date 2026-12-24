@@ -28,6 +28,8 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
+from wcal_overview import aggregate_overview
+
 PASSCODE_PATTERN = re.compile(r"^(?:[0-9]{4}|[0-9]{6})$")
 PHONE_LAST4_PATTERN = re.compile(r"^[0-9]{4}$")
 THEMES = {"rose", "mint", "sky", "lilac", "peach"}
@@ -39,7 +41,7 @@ DEFAULT_WEIGHT_UNIT = "kg"
 TARGET_PLAN_DAYS = 84
 CALORIES_PER_KG = 7700
 AI_DAILY_LIMIT = 10
-MIN_TARGET_WEIGHT_GRAMS = 60_000
+MIN_TARGET_WEIGHT_GRAMS = 40_000
 MAX_TARGET_WEIGHT_GRAMS = 300_000
 MAX_LOCAL_SYNC_RECORDS = 5000
 ARCHIVED_ACCOUNT_RETENTION_DAYS = 30
@@ -596,7 +598,7 @@ def validate_optional_target_weight(value: object) -> int | None:
         return None
     target_weight = validate_weight(value)
     if target_weight < MIN_TARGET_WEIGHT_GRAMS or target_weight > MAX_TARGET_WEIGHT_GRAMS:
-        raise AppError("目标体重需在 60 到 300 kg 之间")
+        raise AppError(f"目标体重需在 {MIN_TARGET_WEIGHT_GRAMS / 1000:g} 到 {MAX_TARGET_WEIGHT_GRAMS / 1000:g} kg 之间")
     return target_weight
 
 
@@ -748,9 +750,9 @@ def build_goal_context(
     return {
         "planDays": TARGET_PLAN_DAYS,
         "caloriesPerKg": CALORIES_PER_KG,
-        "currentWeightKg": round(current_weight_kg, 1),
-        "targetWeightKg": round(target_weight_kg, 1),
-        "weightChangeKg": round(weight_change_kg, 1),
+        "currentWeightKg": round(current_weight_kg, 3),
+        "targetWeightKg": round(target_weight_kg, 3),
+        "weightChangeKg": round(weight_change_kg, 3),
         "currentBodyFatPercent": current_body_fat_percent,
         "targetBodyFatPercent": target_body_fat_percent,
         "bodyFatChangePercent": body_fat_change_percent,
@@ -784,10 +786,10 @@ def build_health_context(
     latest_weight = recent_records[-1]["weightGrams"]
     return {
         "recordCount": total_record_count if total_record_count is not None else len(records),
-        "latestWeightKg": round(latest_weight / 1000, 1),
-        "recentChangeKg": round((latest_weight - first_weight) / 1000, 1),
+        "latestWeightKg": round(latest_weight / 1000, 3),
+        "recentChangeKg": round((latest_weight - first_weight) / 1000, 3),
         "records": [
-            {"date": record["date"], "weightKg": round(record["weightGrams"] / 1000, 1)}
+            {"date": record["date"], "weightKg": round(record["weightGrams"] / 1000, 3)}
             for record in recent_records[-14:]
         ],
         "goal": build_goal_context(
@@ -2204,7 +2206,7 @@ class Database:
             "records": [
                 {
                     **record,
-                    "weightKg": round(record["weightGrams"] / 1000, 1),
+                    "weightKg": round(record["weightGrams"] / 1000, 3),
                 }
                 for record in payload["records"]
             ],
@@ -3394,6 +3396,12 @@ class Database:
             "safetySnapshot": safety_snapshot,
         }
 
+    def admin_overview(self) -> dict:
+        with self.connect() as connection:
+            # One read transaction keeps the protected statistics internally consistent.
+            connection.execute("BEGIN")
+            return aggregate_overview(connection, local_today(), SHANGHAI)
+
     def admin_dashboard(self) -> dict:
         now = utc_now()
         today_start = datetime.combine(now.astimezone(SHANGHAI).date(), datetime.min.time(), SHANGHAI).astimezone(timezone.utc)
@@ -3790,6 +3798,12 @@ class WeightCalendarHandler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(bundle)
                 return
+            if parsed.path == "/api/admin/overview":
+                self.database.require_admin_session(self._admin_token())
+                if parsed.query:
+                    raise AppError("用户概览不支持切片或筛选")
+                self._send_json(HTTPStatus.OK, self.database.admin_overview())
+                return
             if parsed.path == "/api/admin/dashboard":
                 self.database.require_admin_session(self._admin_token())
                 self._send_json(HTTPStatus.OK, self.database.admin_dashboard())
@@ -4023,7 +4037,7 @@ class WeightCalendarHandler(BaseHTTPRequestHandler):
                 self.admin_limiter.clear(limiter_key)
                 self._send_json(
                     HTTPStatus.OK,
-                    self.database.admin_dashboard(),
+                    self.database.admin_overview() if payload.get("view") == "overview" else self.database.admin_dashboard(),
                     {"Set-Cookie": self._admin_cookie(token)},
                 )
                 return

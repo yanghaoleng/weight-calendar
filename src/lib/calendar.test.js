@@ -57,8 +57,8 @@ test("date keys reject impossible dates", () => {
 test("weight units convert from the same stored grams without changing the source data", () => {
   assert.equal(formatWeight(60000, "kg"), "60");
   assert.equal(formatWeight(60000, "jin"), "120");
-  assert.equal(formatWeight(60000, "lb"), "132.3");
-  assert.equal(formatWeight(60000, "st"), "9.4");
+  assert.equal(formatWeight(60000, "lb"), "132.28");
+  assert.equal(formatWeight(60000, "st"), "9.45");
   assert.equal(unitToGrams(120, "jin"), 60000);
   assert.equal(unitToGrams(132.3, "lb"), 60010);
   assert.equal(weightUnitSymbol("lb"), "lb");
@@ -68,6 +68,16 @@ test("weight unit validation and input limits use kilograms as a safe fallback",
   assert.equal(normalizeWeightUnit("unknown"), "kg");
   assert.equal(maximumWeightInput("kg"), 999);
   assert.equal(maximumWeightInput("jin"), 1998);
-  assert.equal(maximumWeightInput("lb"), 2202.4);
-  assert.equal(maximumWeightInput("st"), 157.3);
+  assert.equal(maximumWeightInput("lb"), 2202.41);
+  assert.equal(maximumWeightInput("st"), 157.31);
+});
+
+ test("hundredths round trip and target input ceilings", () => {
+  assert.equal(unitToGrams(60.23,"kg"),60230);
+  assert.equal(formatWeight(60230,"kg"),"60.23");
+  assert.equal(formatWeight(60200,"kg"),"60.2");
+  assert.equal(unitToGrams(121.35,"jin"),60675);
+  assert.equal(maximumWeightInput("kg",300000),300);
+  assert.ok(unitToGrams(maximumWeightInput("lb",300000),"lb")<=300000);
+  assert.ok(unitToGrams(maximumWeightInput("st",300000),"st")<=300000);
 });

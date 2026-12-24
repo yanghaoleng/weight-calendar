@@ -66,7 +66,7 @@ export function recordsWithDeltas(records) {
 }
 
 export function formatKg(grams) {
-  return (grams / 1000).toFixed(1);
+  return (grams / 1000).toFixed(2);
 }
 
 const UNIT_GRAMS = {
@@ -93,12 +93,12 @@ export function unitToGrams(value, unit = "kg") {
 }
 
 export function formatWeight(grams, unit = "kg") {
-  const rounded = gramsToUnit(grams, unit).toFixed(1);
-  return rounded.endsWith(".0") ? rounded.slice(0, -2) : rounded;
+  const rounded = gramsToUnit(grams, unit).toFixed(2);
+  return rounded.replace(/\.00$/, "").replace(/(\.\d)0$/, "$1");
 }
 
-export function maximumWeightInput(unit = "kg") {
-  return Math.floor((999000 / UNIT_GRAMS[normalizeWeightUnit(unit)]) * 10) / 10;
+export function maximumWeightInput(unit = "kg", maximumGrams = 999000) {
+  return Math.floor((maximumGrams / UNIT_GRAMS[normalizeWeightUnit(unit)]) * 100) / 100;
 }
 
 export function isMonthAfter(left, right) {

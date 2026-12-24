@@ -30,3 +30,26 @@ test("fast left swipe deletes the whole visible value", () => {
   assert.equal(swipeDeleteCount("118.6", -42, 240, -900), 5);
   assert.equal(applySwipeDeletion("118.6", 5), "0");
 });
+
+test("weight keypad permits exactly two decimal places and respects maximum", () => {
+  assert.equal(nextWeightInputValue("60.2","3",999),"60.23");
+  assert.equal(nextWeightInputValue("60.23","4",999),"60.23");
+  assert.equal(nextWeightInputValue("60.23","delete",999),"60.2");
+  assert.equal(nextWeightInputValue("300",".",300),"300");
+  assert.equal(nextWeightInputValue("299.9","9",300),"299.99");
+});
+
+test("body-fat keypad respects existing one-decimal storage and 60% ceiling", () => {
+  assert.equal(nextWeightInputValue("24","3",60,true,1),"3");
+  assert.equal(nextWeightInputValue("24.","7",60,false,1),"24.7");
+  assert.equal(nextWeightInputValue("24.7","5",60,false,1),"24.7");
+  assert.equal(nextWeightInputValue("60",".",60,false,1),"60");
+  assert.equal(nextWeightInputValue("6","1",60,false,1),"6");
+});
+
+test("height keypad keeps the existing whole-centimetre precision", () => {
+  assert.equal(nextWeightInputValue("170",".",230,true,0),"170");
+  assert.equal(nextWeightInputValue("17","5",230,false,0),"175");
+  assert.equal(nextWeightInputValue("175",".",230,false,0),"175");
+  assert.equal(nextWeightInputValue("23","1",230,false,0),"23");
+});

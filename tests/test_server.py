@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from server import (
     AI_DAILY_LIMIT,
+    build_goal_context,
     AiDailyLimit,
     AppError,
     Database,
@@ -145,12 +146,26 @@ class DatabaseTests(unittest.TestCase):
                 AI_DAILY_LIMIT - 1,
             )
 
-    def test_ai_goal_weight_is_limited_to_sixty_through_three_hundred_kilograms(self):
+    def test_ai_goal_weight_is_limited_to_forty_through_three_hundred_kilograms(self):
+        self.assertEqual(validate_goal_profile(40_000, 22), (40_000, 22))
+        self.assertEqual(validate_goal_profile(59_900, 22), (59_900, 22))
         self.assertEqual(validate_goal_profile(60_000, 22), (60_000, 22))
         self.assertEqual(validate_goal_profile(300_000, 22), (300_000, 22))
-        for target_weight in (59_900, 300_100):
+        for target_weight in (39_900, 300_100):
             with self.subTest(target_weight=target_weight), self.assertRaises(AppError):
                 validate_goal_profile(target_weight, 22)
+
+    def test_target_range_change_does_not_replace_an_existing_goal(self):
+        user_id = self.database.create_account("271828", "测试")
+        self.database.set_health_profile(user_id, 160, 25, 65_000, 22)
+        other_database = Database(Path(self.temp_dir.name) / "test.sqlite3",
+                                  "test-secret-with-at-least-thirty-two-characters")
+        self.assertEqual(other_database.payload(user_id)["account"]["targetWeightGrams"], 65_000)
+        with self.assertRaisesRegex(AppError, "40 到 300"):
+            other_database.set_health_profile(user_id, 160, 25, 39_900, 22)
+        self.assertEqual(other_database.payload(user_id)["account"]["targetWeightGrams"], 65_000)
+        other_database.set_health_profile(user_id, 160, 25, 40_000, 22)
+        self.assertEqual(self.database.payload(user_id)["account"]["targetWeightGrams"], 40_000)
 
     def test_passcode_change_requires_an_available_passcode_and_keeps_session(self):
         user_id = self.database.create_account("271828", "小李")
@@ -442,6 +457,18 @@ class DatabaseTests(unittest.TestCase):
             migrated.upsert_record(user_id, "2026-09-02", 999000)
             with migrated.connect() as connection:
                 self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_hundredths_preserved_in_records_target_goal_and_export(self):
+        user_id = self.database.create_account("100299", "测试")
+        self.database.set_initial(user_id, "2026-08-01", 60230)
+        profile = self.database.set_health_profile(user_id, 168, 23.4, 58470, 23)
+        self.assertEqual(profile["account"]["targetWeightGrams"], 58470)
+        self.assertEqual(profile["records"][0]["weightGrams"], 60230)
+        self.assertEqual(self.database.export_payload(user_id)["records"][0]["weightKg"], 60.23)
+        goal = build_goal_context(profile["records"], 23.4, 58470, 23)
+        self.assertEqual(goal["targetWeightKg"], 58.47)
+        self.assertEqual(goal["currentWeightKg"], 60.23)
+        self.assertEqual(goal["weightChangeKg"], -1.76)
 
     def test_health_profile_context_and_ai_shape(self):
         user_id = self.database.create_account("100200", "小杭")

@@ -1,6 +1,7 @@
-export function nextWeightInputValue(value, key, maximum, replaceOnNextInput = false) {
+export function nextWeightInputValue(value, key, maximum, replaceOnNextInput = false, decimalPlaces = 2) {
   const current = String(value || "");
   const digit = /^[0-9]$/.test(key) ? key : null;
+  if (key === "." && decimalPlaces === 0) return current;
 
   if (replaceOnNextInput) {
     if (key === "delete") return "0";
@@ -25,7 +26,7 @@ export function nextWeightInputValue(value, key, maximum, replaceOnNextInput = f
 
   const [whole, decimal = ""] = current.split(".");
   const wholeDigitLimit = String(Math.floor(maximum)).length;
-  if (current.includes(".") && decimal.length >= 1) return current;
+  if (current.includes(".") && decimal.length >= decimalPlaces) return current;
   if (!current.includes(".") && whole.length >= wholeDigitLimit) return current;
 
   const nextValue = `${current}${digit}`;

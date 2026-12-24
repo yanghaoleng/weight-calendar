@@ -60,9 +60,9 @@ test("Markdown export follows the selected weight unit", () => {
     includeDeltas: true,
   });
 
-  assert.match(markdown, /Starting weight: 132\.3 lb/);
+  assert.match(markdown, /Starting weight: 132\.28 lb/);
   assert.match(markdown, /Weight unit: Pounds \(lb\)/);
-  assert.match(markdown, /133\.3 lb · ↑1 lb/);
+  assert.match(markdown, /133\.28 lb · ↑1 lb/);
 });
 
 test("Markdown export only marks the chronological first record as the starting point", () => {

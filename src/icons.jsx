@@ -58,4 +58,4 @@ export const UploadSimple = withWeight(Iconoir.Upload);
 export const Users = withWeight(Iconoir.Group);
 export const Warning = withWeight(Iconoir.WarningTriangle);
 export const WechatLogo = withWeight(Iconoir.ChatBubble);
-export const X = withWeight(Iconoir.X);
+export const X = withWeight(Iconoir.Xmark);
