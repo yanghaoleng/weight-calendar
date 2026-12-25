@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatKg } from "./lib/calendar.js";
 import ChartScrubber from "./ChartScrubber.jsx";
 
@@ -163,26 +163,47 @@ function VisitUserRow({ visitor, onDetail }) {
 }
 
 function WeightTrend({ records }) {
-  if (!records || !records.length) return null;
+  const hasRecords = Boolean(records?.length);
+  const plotRef = useRef(null);
+  const [plotWidth, setPlotWidth] = useState(320);
+  useLayoutEffect(() => {
+    if (!hasRecords || !plotRef.current) return undefined;
+    const plot = plotRef.current;
+    const measure = () => {
+      const next = Math.round(plot.clientWidth);
+      if (next > 0) setPlotWidth(current => current === next ? current : next);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(plot);
+    return () => observer.disconnect();
+  }, [hasRecords]);
+  if (!hasRecords) return null;
   const ordered = [...records].sort((left, right) => left.date.localeCompare(right.date));
   const values = ordered.map((record) => record.weightGrams / 1000);
   const low = Math.min(...values);
   const high = Math.max(...values);
   const spread = Math.max(0.5, high - low);
+  const plotHeight = 130;
+  const xPad = 12;
+  const plotTop = 10;
+  const plotBottom = 124;
   const plotPoints = ordered.map((record, index) => ({
-    x: ordered.length === 1 ? 50 : 4 + (index / (ordered.length - 1)) * 92,
-    y: 92 - ((record.weightGrams / 1000 - low) / spread) * 78,
+    x: ordered.length === 1 ? plotWidth / 2 : xPad + (index / (ordered.length - 1)) * Math.max(1, plotWidth - 2 * xPad),
+    y: 118 - ((record.weightGrams / 1000 - low) / spread) * 100,
     label: record.date, value: formatKg(record.weightGrams) + " kg",
   }));
   const points = plotPoints.map(p => p.x + "," + p.y).join(" ");
   return (
     <div className="admin-weight-trend" aria-label={`体重趋势，共 ${ordered.length} 条记录`}>
       <div><strong>{formatKg(ordered.at(-1).weightGrams)} kg</strong><span>最新 · {ordered.at(-1).date}</span></div>
-      <ChartScrubber width={100} height={100} plotTop={8} plotBottom={96} points={plotPoints}
-        preserveAspectRatio="none" label="该用户的体重趋势折线图">
-        <polyline points={points} />
-        {plotPoints.map((p, i) => <circle key={p.label + i} cx={p.x} cy={p.y} r="2.4" />)}
-      </ChartScrubber>
+      <div className="admin-weight-trend-plot" ref={plotRef}>
+        <ChartScrubber width={plotWidth} height={plotHeight} plotTop={plotTop} plotBottom={plotBottom} points={plotPoints}
+          label="该用户的体重趋势折线图">
+          <polyline points={points} />
+          {plotPoints.map((p, i) => <circle key={p.label + i} cx={p.x} cy={p.y} r="3.2" />)}
+        </ChartScrubber>
+      </div>
       <small>{ordered[0].date}　→　{ordered.at(-1).date}　·　{ordered.length} 条记录</small>
     </div>
   );

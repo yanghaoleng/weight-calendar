@@ -5605,7 +5605,7 @@ body:has(.admin-login) {
   cursor: crosshair;
 }
 .admin-chart-scrub svg { pointer-events: none; }
-.admin-weight-trend > .admin-chart-scrub { display: block; }
+.admin-weight-trend > .admin-weight-trend-plot { display: block; min-width: 0; width: 100%; }
 .admin-chart-guide { pointer-events: none; }
 .admin-chart-guide line {
   stroke: #8d634c;
