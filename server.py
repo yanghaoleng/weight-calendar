@@ -45,6 +45,9 @@ MIN_TARGET_WEIGHT_GRAMS = 40_000
 MAX_TARGET_WEIGHT_GRAMS = 300_000
 MAX_LOCAL_SYNC_RECORDS = 5000
 ARCHIVED_ACCOUNT_RETENTION_DAYS = 30
+RECENT_ACTIVITY_LIMIT = 30
+RECENT_ACTIVITY_RETENTION_DAYS = 30
+RECENT_ACTIVITY_STORAGE_LIMIT = 1000
 DEFAULT_SNAPSHOT_RETENTION_DAYS = 365
 SNAPSHOT_ID_PATTERN = re.compile(
     r"^wcal-(?P<date>\d{4}-\d{2}-\d{2})(?:T(?P<time>\d{6,12}))?-(?P<kind>daily|manual|pre-restore)\.sqlite3\.gz$"
@@ -1150,8 +1153,230 @@ class Database:
             self._expand_weight_range(connection)
             self._expand_font_styles(connection)
             self._backfill_encrypted_passcodes(connection)
+            self._initialize_recent_activity(connection)
         self.purge_expired_archived_accounts()
+        self.purge_recent_activity()
         self._refresh_chinese_location_cache()
+
+    def _initialize_recent_activity(self, connection: sqlite3.Connection) -> None:
+        # Keep only activity metadata, never duplicate body/goal values. Foreign
+        # keys cascade for archived accounts and promoted/deleted local clients.
+        connection.executescript("""
+            CREATE TABLE IF NOT EXISTS recent_activity (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+                local_client_id INTEGER REFERENCES local_clients(id) ON DELETE CASCADE,
+                kind TEXT NOT NULL CHECK(kind IN ('weight_recorded','target_set')),
+                record_date TEXT NOT NULL,
+                source TEXT NOT NULL CHECK(source IN ('server_action','sync_observed')),
+                occurred_at TEXT NOT NULL,
+                CHECK((user_id IS NULL) <> (local_client_id IS NULL)),
+                CHECK((kind='weight_recorded' AND record_date<>'') OR
+                      (kind='target_set' AND record_date=''))
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_recent_activity_user_slot
+                ON recent_activity(user_id,kind,record_date) WHERE user_id IS NOT NULL;
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_recent_activity_local_slot
+                ON recent_activity(local_client_id,kind,record_date) WHERE local_client_id IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS idx_recent_activity_time ON recent_activity(occurred_at,id);
+            CREATE INDEX IF NOT EXISTS idx_weight_records_activity_date ON weight_records(record_date);
+            CREATE TABLE IF NOT EXISTS recent_activity_meta (
+                id INTEGER PRIMARY KEY CHECK(id=1),
+                tracking_since TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS recent_activity_local_baselines (
+                local_client_id INTEGER PRIMARY KEY REFERENCES local_clients(id) ON DELETE CASCADE
+            );
+            CREATE TRIGGER IF NOT EXISTS recent_activity_weight_delete
+            AFTER DELETE ON weight_records BEGIN
+                DELETE FROM recent_activity WHERE user_id=OLD.user_id
+                    AND kind='weight_recorded' AND record_date=OLD.record_date;
+            END;
+            CREATE TRIGGER IF NOT EXISTS recent_activity_weight_changed
+            AFTER UPDATE OF weight_grams ON weight_records
+            WHEN OLD.weight_grams IS NOT NEW.weight_grams BEGIN
+                DELETE FROM recent_activity WHERE user_id=OLD.user_id
+                    AND kind='weight_recorded' AND record_date=OLD.record_date;
+            END;
+            CREATE TRIGGER IF NOT EXISTS recent_activity_goal_changed
+            AFTER UPDATE OF target_weight_grams ON users
+            WHEN OLD.target_weight_grams IS NOT NEW.target_weight_grams BEGIN
+                DELETE FROM recent_activity WHERE user_id=OLD.id AND kind='target_set';
+            END;
+        """)
+        connection.execute(
+            "INSERT OR IGNORE INTO recent_activity_meta(id,tracking_since) VALUES(1,?)",
+            (iso_now(),),
+        )
+
+    @staticmethod
+    def _trim_recent_activity(connection: sqlite3.Connection, now: datetime) -> None:
+        cutoff = (now - timedelta(days=RECENT_ACTIVITY_RETENTION_DAYS)).isoformat(timespec="seconds")
+        connection.execute("DELETE FROM recent_activity WHERE occurred_at < ?", (cutoff,))
+        connection.execute(
+            """DELETE FROM recent_activity WHERE id IN (
+                SELECT id FROM recent_activity ORDER BY occurred_at DESC,id DESC LIMIT -1 OFFSET ?
+            )""",
+            (RECENT_ACTIVITY_STORAGE_LIMIT,),
+        )
+
+    def purge_recent_activity(self) -> None:
+        with self.connect() as connection:
+            self._trim_recent_activity(connection, utc_now())
+
+    @staticmethod
+    def _forget_activity(connection, *, user_id=None, local_client_id=None, kind, record_date=""):
+        column, subject = ("user_id", user_id) if user_id is not None else ("local_client_id", local_client_id)
+        if subject is None:
+            raise ValueError("activity requires a subject")
+        connection.execute(
+            f"DELETE FROM recent_activity WHERE {column}=? AND kind=? AND record_date=?",
+            (subject,kind,record_date),
+        )
+
+    def _record_activity(self, connection, *, user_id=None, local_client_id=None,
+                         kind, record_date="", source="server_action", timestamp):
+        self._forget_activity(connection,user_id=user_id,local_client_id=local_client_id,
+                              kind=kind,record_date=record_date)
+        connection.execute(
+            """INSERT INTO recent_activity(user_id,local_client_id,kind,record_date,source,occurred_at)
+               VALUES(?,?,?,?,?,?)""",
+            (user_id,local_client_id,kind,record_date,source,timestamp),
+        )
+        self._trim_recent_activity(connection,utc_now())
+
+    @staticmethod
+    def _activity_weights(raw):
+        try:
+            entries = json.loads(raw)
+        except (TypeError,ValueError):
+            return {}
+        if type(entries) is not list:
+            return {}
+        return {row["date"]: row["weightGrams"] for row in entries
+                if type(row) is dict and type(row.get("date")) is str
+                and type(row.get("weightGrams")) is int}
+
+    def _observe_local_activity(self, connection, local_client_id, previous, values):
+        # The anonymous sync endpoint receives a snapshot, not a user-action log.
+        # A first snapshot (including default/old imported settings) isn't an
+        # activity. Only subsequent value changes at actual receipt time count.
+        seen = connection.execute(
+            "SELECT 1 FROM recent_activity_local_baselines WHERE local_client_id=?",
+            (local_client_id,),
+        ).fetchone()
+        connection.execute(
+            "INSERT OR IGNORE INTO recent_activity_local_baselines(local_client_id) VALUES(?)",
+            (local_client_id,),
+        )
+        if previous is None or (not seen and previous["record_count"]==0 and previous["target_weight_grams"] is None):
+            return
+        old, new = self._activity_weights(previous["records_json"]), self._activity_weights(values["records_json"])
+        for day in old.keys()-new.keys():
+            self._forget_activity(connection,local_client_id=local_client_id,kind="weight_recorded",record_date=day)
+        changed = sorted((d for d,g in new.items() if old.get(d)!=g),reverse=True)
+        # Bound a single delayed/bulk sync: don't create thousands of events
+        # from an imported snapshot. Invalidate stale slots even if omitted.
+        for day in changed:
+            self._forget_activity(connection,local_client_id=local_client_id,kind="weight_recorded",record_date=day)
+        for day in reversed(changed[:RECENT_ACTIVITY_LIMIT]):
+            self._record_activity(connection,local_client_id=local_client_id,kind="weight_recorded",
+                                  record_date=day,source="sync_observed",timestamp=values["updated_at"])
+        if previous["target_weight_grams"]!=values["target_weight_grams"]:
+            self._forget_activity(connection,local_client_id=local_client_id,kind="target_set")
+            if values["target_weight_grams"] is not None:
+                self._record_activity(connection,local_client_id=local_client_id,kind="target_set",
+                                      source="sync_observed",timestamp=values["updated_at"])
+
+    def admin_recent_activity(self) -> dict:
+        cutoff = (utc_now()-timedelta(days=RECENT_ACTIVITY_RETENTION_DAYS)).isoformat(timespec="seconds")
+        min_day = (local_today()-timedelta(days=RECENT_ACTIVITY_RETENTION_DAYS-1)).isoformat()
+        max_day = local_today().isoformat()
+        def pseudonym(scope,subject):
+            return hmac.new(self.secret,f"wcal-admin-activity-v1:{scope}:{subject}".encode(),hashlib.sha256).hexdigest()[:12]
+        def activity_id(value):
+            return hmac.new(self.secret,f"wcal-admin-activity-event-v1:{value}".encode(),hashlib.sha256).hexdigest()[:20]
+        def item(row, grams):
+            if type(grams) is not int or not 100<=grams<=999000:
+                return None
+            scope,subject=("cloud",row["user_id"]) if row["user_id"] is not None else ("local",row["local_client_id"])
+            if row["kind"]=="weight_recorded":
+                try:
+                    if date.fromisoformat(row["record_date"]).isoformat()!=row["record_date"] or row["record_date"]>max_day:
+                        return None
+                except (ValueError,TypeError):
+                    return None
+            value={"id":activity_id(row["id"]), "subject":"用户 "+pseudonym(scope,subject),
+                   "kind":row["kind"], "source":row["source"], "occurredAt":row["occurred_at"],
+                   "weightKg":round(grams/1000,3)}
+            if row["kind"]=="weight_recorded":
+                value["recordDate"]=row["record_date"]
+            return value
+        with self.connect() as connection:
+            connection.execute("BEGIN")
+            tracked=connection.execute("SELECT tracking_since FROM recent_activity_meta WHERE id=1").fetchone()[0]
+            rows=connection.execute("""
+                SELECT a.*,CASE WHEN a.kind='target_set' THEN u.target_weight_grams ELSE r.weight_grams END AS cloud_grams,
+                       CASE WHEN a.kind='target_set' THEN l.target_weight_grams END AS local_goal
+                FROM recent_activity a
+                LEFT JOIN users u ON u.id=a.user_id
+                LEFT JOIN weight_records r ON r.user_id=a.user_id AND r.record_date=a.record_date
+                LEFT JOIN local_clients l ON l.id=a.local_client_id
+                WHERE a.occurred_at>=? ORDER BY a.occurred_at DESC,a.id DESC LIMIT ?
+            """,(cutoff,RECENT_ACTIVITY_LIMIT)).fetchall()
+            events=[]; slots=set(); local_weights={}
+            for row in rows:
+                if row["user_id"] is not None:
+                    grams=row["cloud_grams"]
+                elif row["kind"]=="target_set":
+                    grams=row["local_goal"]
+                else:
+                    local_id=row["local_client_id"]
+                    if local_id not in local_weights:
+                        local_row=connection.execute("SELECT records_json FROM local_clients WHERE id=?",(local_id,)).fetchone()
+                        local_weights[local_id]=self._activity_weights(local_row["records_json"] if local_row else "[]")
+                    grams=local_weights[local_id].get(row["record_date"])
+                event=item(row,grams)
+                if event:
+                    events.append(event)
+                    if row["kind"]=="weight_recorded":
+                        slots.add((row["user_id"],row["local_client_id"],row["record_date"]))
+            if len(events)<RECENT_ACTIVITY_LIMIT:
+                # Existing record calendar dates are factual data, but historic
+                # updated_at can be imported or synthesized. Do not assert that
+                # a user performed an action at that time. One latest record per
+                # active account, only from the recent window, no old goals.
+                historical=connection.execute("""
+                    WITH latest AS (
+                        SELECT r.user_id AS user_id,NULL AS local_client_id,r.record_date,r.weight_grams
+                        FROM weight_records r JOIN users u ON u.id=r.user_id
+                        WHERE r.record_date>=? AND r.record_date<=?
+                          AND NOT EXISTS(SELECT 1 FROM weight_records newer
+                                         WHERE newer.user_id=r.user_id AND newer.record_date>r.record_date AND newer.record_date<=?)
+                        UNION ALL
+                        SELECT NULL,l.id,
+                               json_extract(CASE WHEN json_valid(l.records_json) THEN l.records_json ELSE '[]' END,'$[#-1].date'),
+                               json_extract(CASE WHEN json_valid(l.records_json) THEN l.records_json ELSE '[]' END,'$[#-1].weightGrams')
+                        FROM local_clients l
+                        WHERE json_valid(l.records_json) AND l.record_count>0
+                          AND json_extract(CASE WHEN json_valid(l.records_json) THEN l.records_json ELSE '[]' END,'$[#-1].date')>=?
+                          AND json_extract(CASE WHEN json_valid(l.records_json) THEN l.records_json ELSE '[]' END,'$[#-1].date')<=?
+                    )
+                    SELECT * FROM latest ORDER BY record_date DESC,user_id DESC,local_client_id DESC LIMIT ?
+                """,(min_day,max_day,max_day,min_day,max_day,RECENT_ACTIVITY_LIMIT*2)).fetchall()
+                for row in historical:
+                    slot=(row["user_id"],row["local_client_id"],row["record_date"])
+                    if slot in slots:
+                        continue
+                    historical_row={**dict(row),"kind":"weight_recorded","source":"record_date",
+                                    "occurred_at":None,"id":f"historical:{slot}"}
+                    event=item(historical_row,row["weight_grams"])
+                    if event:
+                        events.append(event);slots.add(slot)
+                    if len(events)>=RECENT_ACTIVITY_LIMIT:
+                        break
+        return {"events":events,"limit":RECENT_ACTIVITY_LIMIT,"trackingSince":tracked,
+                "historyNote":"新操作按服务器保存时间；本地同步按接收变化时间；历史仅显示真实记录日期，不推测操作时间或旧目标。"}
 
     def _refresh_chinese_location_cache(self) -> None:
         """旧版英文位置缓存：清掉中国的英文记录，下次访问用中文重新解析。"""
@@ -1766,6 +1991,7 @@ class Database:
         weight_grams = validate_weight(weight_grams)
         timestamp = iso_now()
         with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
             user = connection.execute(
                 "SELECT initial_date FROM users WHERE id = ?", (user_id,)
             ).fetchone()
@@ -1789,6 +2015,8 @@ class Database:
                 """,
                 (user_id, record_date, weight_grams, timestamp, timestamp),
             )
+            self._record_activity(connection,user_id=user_id,kind="weight_recorded",
+                                  record_date=record_date,timestamp=timestamp)
         return self.payload(user_id)
 
     def upsert_record(self, user_id: int, record_date: object, weight_grams: object) -> dict:
@@ -1796,6 +2024,7 @@ class Database:
         weight_grams = validate_weight(weight_grams)
         timestamp = iso_now()
         with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
             user = connection.execute(
                 "SELECT initial_date FROM users WHERE id = ?", (user_id,)
             ).fetchone()
@@ -1803,6 +2032,10 @@ class Database:
                 raise Unauthorized("账户不存在")
             if user["initial_date"] is None:
                 raise Conflict("请先设置初始体重")
+            previous = connection.execute(
+                "SELECT weight_grams FROM weight_records WHERE user_id=? AND record_date=?",
+                (user_id,record_date),
+            ).fetchone()
             connection.execute(
                 """
                 INSERT INTO weight_records (
@@ -1814,6 +2047,9 @@ class Database:
                 """,
                 (user_id, record_date, weight_grams, timestamp, timestamp),
             )
+            if previous is None or previous["weight_grams"] != weight_grams:
+                self._record_activity(connection,user_id=user_id,kind="weight_recorded",
+                                      record_date=record_date,timestamp=timestamp)
             if record_date <= user["initial_date"]:
                 connection.execute(
                     """
@@ -1964,7 +2200,12 @@ class Database:
         height_cm, body_fat_percent = validate_health_profile(height_cm, body_fat_percent)
         target_weight_grams = validate_optional_target_weight(target_weight_grams)
         target_body_fat_percent = validate_optional_body_fat_percent(target_body_fat_percent)
+        timestamp = iso_now()
         with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            previous = connection.execute("SELECT target_weight_grams FROM users WHERE id=?", (user_id,)).fetchone()
+            if previous is None:
+                raise Unauthorized("账户不存在")
             cursor = connection.execute(
                 """
                 UPDATE users
@@ -1972,10 +2213,14 @@ class Database:
                     target_body_fat_percent = ?, updated_at = ?
                 WHERE id = ?
                 """,
-                (height_cm, body_fat_percent, target_weight_grams, target_body_fat_percent, iso_now(), user_id),
+                (height_cm, body_fat_percent, target_weight_grams, target_body_fat_percent, timestamp, user_id),
             )
             if cursor.rowcount == 0:
                 raise Unauthorized("账户不存在")
+            # This is an explicit form submission that actually persisted a goal;
+            # never infer an event merely from profile data or a visual default.
+            if target_weight_grams is not None and previous["target_weight_grams"] != target_weight_grams:
+                self._record_activity(connection,user_id=user_id,kind="target_set",timestamp=timestamp)
         return self.payload(user_id)
 
     def health_context(self, user_id: int) -> dict:
@@ -2491,6 +2736,10 @@ class Database:
                     "recordCount": len(json.loads(values["records_json"])),
                     "updatedAt": values["updated_at"],
                 }
+            previous=connection.execute(
+                "SELECT records_json,record_count,target_weight_grams FROM local_clients WHERE client_uid=?",
+                (client_uid,),
+            ).fetchone()
             connection.execute(
                 f"""
                 INSERT INTO local_clients ({", ".join(columns)})
@@ -2504,6 +2753,7 @@ class Database:
                 "SELECT id, record_count, updated_at FROM local_clients WHERE client_uid = ?",
                 (client_uid,),
             ).fetchone()
+            self._observe_local_activity(connection,int(row["id"]),previous,values)
         return {
             "ok": True,
             "localClientId": int(row["id"]),
@@ -3798,6 +4048,12 @@ class WeightCalendarHandler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(bundle)
                 return
+            if parsed.path == "/api/admin/recent-activity":
+                self.database.require_admin_session(self._admin_token())
+                if parsed.query:
+                    raise AppError("最近用户活动不支持筛选")
+                self._send_json(HTTPStatus.OK, self.database.admin_recent_activity())
+                return
             if parsed.path == "/api/admin/overview":
                 self.database.require_admin_session(self._admin_token())
                 if parsed.query:
@@ -4214,6 +4470,7 @@ def main() -> None:
         while True:
             try:
                 database.purge_expired_archived_accounts()
+                database.purge_recent_activity()
                 database.create_snapshot("daily")
                 database.purge_expired_snapshots()
             except Exception as error:

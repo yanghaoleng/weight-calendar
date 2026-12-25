@@ -206,29 +206,13 @@ function CloudAdoption({ data }) {
   </article>;
 }
 
-export default function AdminOverview({ data, refresh, operations, logout, busy, error }) {
+export default function AdminOverview({ data, error }) {
   return (
-    <main className="admin-shell admin-overview">
-      <header className="admin-header overview-header">
-        <div><span>体重日历</span><h1>用户概览</h1></div>
-        <div className="admin-header-actions overview-actions">
-          <button type="button" className="admin-secondary" disabled={busy} onClick={refresh}>{busy ? "刷新中" : "刷新"}</button>
-          <button type="button" className="admin-secondary" onClick={operations}>用户管理与运维</button>
-          <button type="button" className="admin-secondary" onClick={logout}>退出</button>
-        </div>
-      </header>
-      {error && <p role="alert" className="overview-empty">{error}</p>}
-      {!data && <p className="overview-empty">正在读取用户概览。</p>}
+    <>
+      {error && <p role="alert" className="overview-empty overview-context">{error}</p>}
+      {!data && <p className="overview-empty overview-context">正在读取用户概览。</p>}
       {data && <>
         <p className="overview-context">身体与留存指标基于现存注册账户。页面访问量、设备与地区基于访问记录，云同步卡片另有标注。日期按北京时间，不显示个人资料。</p>
-        <nav className="overview-nav" aria-label="概览目录">
-          <a href="#overview-body">身体数据</a>
-          {data.weightTrends && <a href="#overview-trends">体重趋势</a>}
-          <a href="#overview-usage">使用与留存</a>
-          {data.trafficBreakdown && <a href="#overview-traffic">设备与地区</a>}
-          <a href="#overview-style">样式偏好</a>
-        </nav>
-
         <section id="overview-body" className="admin-section overview-section" aria-labelledby="body-heading">
           <div className="admin-section-title"><h2 id="body-heading">身体数据</h2><span>截至 {data.asOf}</span></div>
           <p>体重取每人截至统计日最新一笔有效日志（20–350 kg）；身高取档案已保存值（120–230 cm），不补默认值。BMI 仅用同一账户中这两项都存在的记录计算，数值区间不作健康判断。</p>
@@ -288,6 +272,6 @@ export default function AdminOverview({ data, refresh, operations, logout, busy,
 
         <p className="admin-updated">少于 {data.minimumGroup} 人的小组会合并或隐藏；若总量与已知数能反推小组，相应指标也不展示。不提供个人或任意筛选。</p>
       </>}
-    </main>
+    </>
   );
 }

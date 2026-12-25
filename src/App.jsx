@@ -200,12 +200,13 @@ function useInterfaceSounds() {
   }, []);
 }
 
-function useNumericKeyboard({ value, onChange, disabled = false, onEnter, maxLength = 6 }) {
+function useNumericKeyboard({ value, onChange, disabled = false, onEnter, maxLength = 6, allowButtonActivation = false }) {
   useEffect(() => {
     if (disabled) return undefined;
     const handleKeyDown = (event) => {
       if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey || isEditingText(event.target)) return;
       const active = document.activeElement;
+      if (event.key === "Enter" && allowButtonActivation && active?.matches("button")) return;
       if (event.key === "Enter" && (active?.matches('[role="dialog"]') || active?.closest('.pin-keypad'))) {
         event.preventDefault();
         if (!event.repeat && value.length === maxLength) {
@@ -216,7 +217,7 @@ function useNumericKeyboard({ value, onChange, disabled = false, onEnter, maxLen
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [disabled, maxLength, onChange, onEnter, value]);
+  }, [disabled, maxLength, onChange, onEnter, value, allowButtonActivation]);
 }
 
 function localPreferenceKey(prefix, userId) {
@@ -5016,8 +5017,6 @@ function AdminUserTable({ users, today, query = "", onOpenDetail, onRemarkSaved 
 function AdminDashboard({
   data,
   onRefresh,
-  onOverview,
-  onLogout,
   refreshing,
   snapshotAction,
   snapshotNotice,
@@ -5030,14 +5029,12 @@ function AdminDashboard({
   const [selectedUser, setSelectedUser] = useState(null);
   const closeUserDetail = () => setSelectedUser(null);
   return (
-    <main className="admin-shell">
-      <header className="admin-header">
-        <div><span>体重日历</span><h1>数据后台</h1></div>
+    <section className="admin-operations" id="overview-operations" aria-labelledby="operations-heading">
+      <header className="admin-header admin-operations-header">
+        <div><h2 id="operations-heading">用户管理与运维</h2></div>
         <div className="admin-header-actions">
-          <button type="button" className="admin-secondary" onClick={onOverview}>返回用户概览</button>
           <input className="admin-header-search" type="search" value={searchQuery} placeholder="搜索用户" aria-label="搜索昵称、备注名或用户 ID" onChange={(event) => setSearchQuery(event.target.value)} />
-          <button data-sfx="retry" type="button" className="admin-secondary" onClick={onRefresh} disabled={refreshing}>{refreshing ? "刷新中" : "刷新"}</button>
-          <button data-sfx="lock" type="button" className="admin-secondary" onClick={onLogout}>退出</button>
+          <button data-sfx="retry" type="button" className="admin-secondary" onClick={onRefresh} disabled={refreshing || !!snapshotAction}>{refreshing ? "刷新中" : "刷新"}</button>
         </div>
       </header>
 
@@ -5074,8 +5071,32 @@ function AdminDashboard({
 
       <p className="admin-updated">最后更新：{formatAdminTime(data.generatedAt)}</p>
       {selectedUser && <AdminUserModal detail={selectedUser} activeUsers={data.activeUsers} localUsers={data.localUsers} onClose={closeUserDetail} onRemarkSaved={onRemarkSaved} />}
-    </main>
+    </section>
   );
+}
+
+const recentWeight = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
+function AdminRecentActivity({data, error}) {
+  const [expanded, setExpanded] = useState(false);
+  const events = Array.isArray(data?.events) ? data.events.slice(0,30).filter(e =>
+    (e.kind === "weight_recorded" || e.kind === "target_set") &&
+    Number.isFinite(e.weightKg) && typeof e.subject === "string" && e.subject &&
+    (e.source === "record_date" ? e.kind === "weight_recorded" && /^\d{4}-\d{2}-\d{2}$/.test(e.recordDate || "") : Number.isFinite(Date.parse(e.occurredAt)))) : [];
+  const visible = expanded ? events : events.slice(0,8);
+  return <section id="overview-recent" className="admin-section overview-section recent-activity" aria-labelledby="recent-heading">
+    <div className="admin-section-title"><h2 id="recent-heading"><Sparkle aria-hidden="true" />最近用户动态</h2>{data && events.length > 8 && <button type="button" className="admin-secondary recent-expand" aria-expanded={expanded} aria-controls="recent-events" onClick={() => setExpanded(v => !v)}>{expanded ? "收起" : "查看全部"}<CaretDown aria-hidden="true" /></button>}</div>
+    {error ? <p role="status">{error}</p> : !data ? <p role="status">正在读取最近动态…</p> : <>
+      {visible.length ? <ol className="recent-events" id="recent-events">
+        {visible.map((event, i) => <li key={event.id || i} style={{"--event-index": Math.min(i,7)}}>
+          <span className={`recent-icon ${event.kind === "weight_recorded" ? "is-weight" : "is-target"}`}>{event.kind === "weight_recorded" ? <Gauge aria-hidden="true" /> : <ChartLineUp aria-hidden="true" />}</span>
+          <div className="recent-summary"><span>{event.subject}</span><small>{event.kind === "weight_recorded" ? (event.source === "record_date" ? "历史体重" : "记录体重") : "设置目标"}</small>{event.kind === "weight_recorded" && event.recordDate && event.source !== "record_date" && <small>记录日 {event.recordDate}</small>}</div>
+          <strong>{recentWeight.format(event.weightKg)}<small> kg</small></strong>
+          <time dateTime={event.occurredAt || event.recordDate}>{event.source === "record_date" ? `记录日 ${event.recordDate}` : `${event.source === "sync_observed" ? "同步 " : ""}${formatAdminTime(event.occurredAt)}`}</time>
+        </li>)}
+      </ol> : <p>暂无可核验的新动态。</p>}
+      {data.historyNote && <p className="recent-history-note">{data.historyNote}</p>}
+    </>}
+  </section>;
 }
 
 function AdminApp() {
@@ -5083,7 +5104,18 @@ function AdminApp() {
   const [password, setPassword] = useState("");
   const [dashboard, setDashboard] = useState(null);
   const [overview, setOverview] = useState(null);
-  const [view, setView] = useState("overview");
+  const [recent, setRecent] = useState(null);
+  const [recentError, setRecentError] = useState("");
+  const [opsError, setOpsError] = useState("");
+  const [opsBusy, setOpsBusy] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const authEpoch = useRef(0);
+  const lock = () => {
+    authEpoch.current++;
+    setOverview(null); setDashboard(null); setRecent(null);
+    setRecentError(""); setOpsError(""); setSnapshotNotice(null); setSnapshotAction(""); setOpsBusy(false);
+    setStatus("locked");
+  };
 
   const handleRemarkSaved = (type, userId, remarkName) => {
     setDashboard((current) => {
@@ -5114,17 +5146,18 @@ function AdminApp() {
   }, []);
 
   const loadOverview = async () => {
+    const epoch = authEpoch.current;
     setBusy(true);
     setError("");
     try {
       const result = await api("/api/admin/overview");
+      if (epoch !== authEpoch.current) return;
       setOverview(result);
       setStatus("ready");
     } catch (requestError) {
+      if (epoch !== authEpoch.current) return;
       if (requestError.status === 401) {
-        setOverview(null);
-        setDashboard(null);
-        setStatus("locked");
+        lock();
       } else {
         setError("无法读取用户概览，请重试。");
         setStatus("overview-error");
@@ -5134,35 +5167,40 @@ function AdminApp() {
     }
   };
 
-  const openOverview = () => {
-    setView("overview");
-    setDashboard(null);
-    setSnapshotNotice(null);
-    void loadOverview();
-  };
-
-  const openOperations = () => {
-    setView("operations");
-    void loadDashboard();
-  };
-
-  const loadDashboard = async () => {
-    setBusy(true);
-    setError("");
+  const loadDashboard = async (signal) => {
+    const epoch = authEpoch.current;
+    setOpsBusy(true);
+    setOpsError("");
     try {
-      const result = await api("/api/admin/dashboard");
+      const result = await api("/api/admin/dashboard", { signal });
+      if (signal?.aborted || epoch !== authEpoch.current) return;
       setDashboard(result);
-      setStatus("ready");
     } catch (requestError) {
-      if (requestError.status === 401) setStatus("locked");
-      else {
-        playSfx("error");
-        setError(requestError.message);
-      }
+      if (signal?.aborted || epoch !== authEpoch.current) return;
+      if (requestError.status === 401) lock();
+      else setOpsError("无法读取用户管理与运维，请重试。");
     } finally {
-      setBusy(false);
+      if (!signal?.aborted && epoch === authEpoch.current) setOpsBusy(false);
     }
   };
+
+  useEffect(() => {
+    if (status !== "ready") return undefined;
+    const controller = new AbortController();
+    const epoch = authEpoch.current;
+    setRecentError("");
+    api("/api/admin/recent-activity", { signal: controller.signal, cache: "no-store" })
+      .then(result => {
+        if (!controller.signal.aborted && epoch === authEpoch.current) setRecent(result);
+      })
+      .catch(requestError => {
+        if (controller.signal.aborted || epoch !== authEpoch.current) return;
+        if (requestError.status === 401) lock();
+        else setRecentError("暂时无法读取最近动态。");
+      });
+    void loadDashboard(controller.signal);
+    return () => controller.abort();
+  }, [status, revision]);
 
   useEffect(() => {
     void loadOverview();
@@ -5178,7 +5216,6 @@ function AdminApp() {
         body: JSON.stringify({ password: candidate, view: "overview" }),
       });
       setOverview(result);
-      setView("overview");
       playSfx("unlock");
       setPassword("");
       setStatus("ready");
@@ -5201,10 +5238,12 @@ function AdminApp() {
     value: password,
     onChange: updatePassword,
     disabled: busy || status !== "locked",
+    allowButtonActivation: true,
   });
 
   const createSnapshot = async () => {
     if (snapshotAction) return;
+    const epoch = authEpoch.current;
     setSnapshotAction("create");
     setSnapshotNotice(null);
     try {
@@ -5212,21 +5251,24 @@ function AdminApp() {
         method: "POST",
         body: JSON.stringify({}),
       });
+      if (epoch !== authEpoch.current) return;
       setDashboard(result.dashboard);
       setSnapshotNotice({ type: "success", text: `已创建 ${result.snapshot.date} 的手动快照。` });
       playSfx("save");
     } catch (requestError) {
-      if (requestError.status === 401) setStatus("locked");
+      if (epoch !== authEpoch.current) return;
+      if (requestError.status === 401) { lock(); return; }
       setSnapshotNotice({ type: "error", text: requestError.message });
       playSfx("error");
     } finally {
-      setSnapshotAction("");
+      if (epoch === authEpoch.current) setSnapshotAction("");
     }
   };
 
   const restoreSnapshot = async (userId, snapshotId) => {
     if (snapshotAction) return;
     const user = dashboard?.activeUsers.find((item) => item.id === userId);
+    const epoch = authEpoch.current;
     setSnapshotAction("restore");
     setSnapshotNotice(null);
     try {
@@ -5234,6 +5276,7 @@ function AdminApp() {
         method: "POST",
         body: JSON.stringify({ userId, snapshotId, confirmation: "恢复" }),
       });
+      if (epoch !== authEpoch.current) return;
       setDashboard(result.dashboard);
       setSnapshotNotice({
         type: "success",
@@ -5241,56 +5284,58 @@ function AdminApp() {
       });
       playSfx("save");
     } catch (requestError) {
-      if (requestError.status === 401) setStatus("locked");
+      if (epoch !== authEpoch.current) return;
+      if (requestError.status === 401) { lock(); return; }
       setSnapshotNotice({ type: "error", text: requestError.message });
       playSfx("error");
     } finally {
-      setSnapshotAction("");
+      if (epoch === authEpoch.current) setSnapshotAction("");
     }
   };
 
   const logout = async () => {
+    lock();
+    setBusy(true);
     try {
       await api("/api/admin/session", { method: "DELETE" });
-    } finally {
-      setDashboard(null);
-      setOverview(null);
-      setView("overview");
-      setStatus("locked");
-    }
+    } catch { setError("未能确认退出，请稍后重试。"); }
+    finally { setBusy(false); }
   };
 
   if (status === "loading") {
     return <main className="admin-login"><div className="admin-login-card"><div className="loading-calendar" /><p>正在读取后台...</p></div></main>;
   }
 
-  if (status === "overview-error" || (status === "ready" && view === "overview")) {
-    return <AdminOverview data={overview} refresh={loadOverview} operations={openOperations}
-      logout={logout} busy={busy} error={error} />;
+  if (status === "overview-error") {
+    return <main className="admin-login"><div className="admin-login-card">
+      <h1>数据后台</h1><p role="alert">{error}</p>
+      <button type="button" className="admin-secondary" onClick={loadOverview}>重试</button>
+    </div></main>;
   }
 
-  if (status === "ready" && view === "operations" && !dashboard) {
-    return <main className="admin-shell"><h1>用户管理与运维</h1>
-      <button type="button" className="admin-secondary" onClick={openOverview}>返回用户概览</button>
-      {error ? <p role="alert">{error}</p> : <p>正在读取运维工具...</p>}
+  if (status === "ready") {
+    const sections = [["overview-recent", "最近动态", Sparkle], ["overview-body", "身体数据", Gauge],
+      ...(overview?.weightTrends ? [["overview-trends", "体重趋势", ChartLineUp]] : []),
+      ["overview-usage", "使用与留存", Users],
+      ...(overview?.trafficBreakdown ? [["overview-traffic", "设备与地区", Cloud]] : []),
+      ["overview-style", "样式偏好", Heart], ["overview-operations", "用户管理与运维", GearSix]];
+    return <main className="admin-shell admin-overview admin-integrated" aria-label="数据后台">
+      <header className="admin-header overview-header">
+        <div><span>体重日历</span><h1>用户概览</h1></div>
+        <div className="admin-header-actions overview-actions">
+          <button type="button" className="admin-secondary admin-icon-action" disabled={busy || !!snapshotAction} onClick={() => { void loadOverview(); setRevision(v => v + 1); }} aria-label="刷新"><ArrowsLeftRight aria-hidden="true" />{busy ? "刷新中" : "刷新"}</button>
+          <button type="button" className="admin-secondary admin-icon-action" onClick={logout}><SignOut aria-hidden="true" />退出</button>
+        </div>
+      </header>
+      <nav className="overview-nav" aria-label="概览目录">{sections.map(([id, label, Icon]) => <a key={id} href={`#${id}`}><Icon aria-hidden="true" />{label}</a>)}</nav>
+      <AdminRecentActivity data={recent} error={recentError} />
+      <AdminOverview data={overview} error={error} />
+      {dashboard && opsError && <p className="overview-context" role="alert">{opsError}</p>}
+      {dashboard ? <AdminDashboard data={dashboard} onRefresh={() => void loadDashboard()}
+        refreshing={opsBusy} snapshotAction={snapshotAction} snapshotNotice={snapshotNotice}
+        onCreateSnapshot={createSnapshot} onRestore={restoreSnapshot} onRemarkSaved={handleRemarkSaved} />
+        : <section className="admin-section overview-section" id="overview-operations" aria-labelledby="operations-heading"><h2 id="operations-heading">用户管理与运维</h2>{opsError ? <p role="alert">{opsError} <button type="button" className="admin-secondary" onClick={() => void loadDashboard()}>重试</button></p> : <p>正在读取运维工具...</p>}</section>}
     </main>;
-  }
-
-  if (status === "ready" && view === "operations" && dashboard) {
-    return (
-      <AdminDashboard
-        data={dashboard}
-        onRefresh={loadDashboard}
-        onOverview={openOverview}
-        onLogout={logout}
-        refreshing={busy}
-        snapshotAction={snapshotAction}
-        snapshotNotice={snapshotNotice}
-        onCreateSnapshot={createSnapshot}
-        onRestore={restoreSnapshot}
-        onRemarkSaved={handleRemarkSaved}
-      />
-    );
   }
 
   return (
