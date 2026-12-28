@@ -9,6 +9,8 @@ import "@fontsource-variable/fredoka/wght.css";
 import {
   Backspace,
   ArrowsLeftRight,
+  Refresh,
+  EditPencil,
   ArrowLeft,
   ArrowRight,
   ChartLineUp,
@@ -4710,7 +4712,7 @@ function AdminSnapshots({ users, snapshots = [], policy = {}, action, notice, on
             onClick={onCreateSnapshot}
             disabled={busy}
           >
-            {action === "create" ? "正在创建" : "立即创建快照"}
+            <Cloud aria-hidden="true"/> {action === "create" ? "正在创建" : "立即创建快照"}
           </button>
           <button
             data-sfx="warning"
@@ -4719,7 +4721,7 @@ function AdminSnapshots({ users, snapshots = [], policy = {}, action, notice, on
             onClick={() => setConfirming(true)}
             disabled={!canRestore}
           >
-            恢复选中用户
+            <ArrowsLeftRight aria-hidden="true"/> 恢复选中用户
           </button>
         </div>
       </div>
@@ -4883,7 +4885,7 @@ function AdminSortHeader({ label, sortKey, activeKey, direction, onSort }) {
         onClick={() => onSort(sortKey)}
       >
         <span>{label}</span>
-        {active && <span className="admin-sort-direction" aria-hidden="true">{direction === "asc" ? "↑" : "↓"}</span>}
+        {active && <span className="admin-sort-direction" aria-hidden="true">{direction === "asc" ? <CaretUp aria-hidden="true"/> : <CaretDown aria-hidden="true"/>}</span>}
       </button>
     </th>
   );
@@ -4909,8 +4911,8 @@ function AdminInlineRemark({ user, kind, onSaved }) {
     onSaved(remarkName);
     setEditing(false);
   };
-  if (editing) return <span className="admin-inline-remark" onClick={(event) => event.stopPropagation()}><input autoFocus value={value} maxLength={20} aria-label="备注名" onChange={(event) => setValue(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void save(); if (event.key === "Escape") setEditing(false); }} /><button type="button" onClick={() => void save()}>保存</button></span>;
-  return <span className="admin-inline-remark"><span>{userDisplayLabel(user)}</span><button type="button" aria-label="编辑备注名" onClick={(event) => { event.stopPropagation(); setEditing(true); }}>✎</button></span>;
+  if (editing) return <span className="admin-inline-remark" onClick={(event) => event.stopPropagation()}><input autoFocus value={value} maxLength={20} aria-label="备注名" onChange={(event) => setValue(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void save(); if (event.key === "Escape") setEditing(false); }} /><button type="button" onClick={() => void save()} aria-label="保存备注名" title="保存备注名"><Check aria-hidden="true"/></button></span>;
+  return <span className="admin-inline-remark"><span>{userDisplayLabel(user)}</span><button type="button" aria-label="编辑备注名" onClick={(event) => { event.stopPropagation(); setEditing(true); }} title="编辑备注名"><EditPencil aria-hidden="true"/></button></span>;
 }
 
 function formatAdminRelativeTime(value) {
@@ -4993,7 +4995,9 @@ function AdminUserTable({ users, today, query = "", onOpenDetail, onRemarkSaved 
                 {group.users.map((user) => {
                   return (
                     <Fragment key={user.id}>
-                      <tr className="admin-user-table-row" onClick={() => onOpenDetail({ key: `${groupLocal ? "local" : "account"}:${user.id}`, kind: groupLocal ? "local" : "account", userId: user.id, displayName: user.displayName, remarkName: user.remarkName })}>
+                      <tr className="admin-user-table-row" tabIndex={0}
+                        onClick={() => onOpenDetail({ key: `${groupLocal ? "local" : "account"}:${user.id}`, kind: groupLocal ? "local" : "account", userId: user.id, displayName: user.displayName, remarkName: user.remarkName })}
+                        onKeyDown={event => { if (event.target===event.currentTarget && ["Enter"," "].includes(event.key)) { event.preventDefault(); event.currentTarget.click(); } }}>
                         <td>
                           <span className="admin-user-row-toggle">
                             <span className="admin-user-name"><AdminInlineRemark user={user} kind={groupLocal ? "local" : "account"} onSaved={(remarkName) => onRemarkSaved(groupLocal ? "local" : "account", user.id, remarkName)} /></span>
@@ -5092,7 +5096,7 @@ function AdminDashboard({
         <div><h2 id="operations-heading">用户管理与运维</h2></div>
         <div className="admin-header-actions">
           <input className="admin-header-search" type="search" value={searchQuery} placeholder="搜索用户" aria-label="搜索昵称、备注名或用户 ID" onChange={(event) => setSearchQuery(event.target.value)} />
-          <button data-sfx="retry" type="button" className="admin-secondary" onClick={onRefresh} disabled={refreshing || !!snapshotAction}>{refreshing ? "刷新中" : "刷新"}</button>
+          <button data-sfx="retry" type="button" className="admin-secondary admin-icon-only" onClick={onRefresh} disabled={refreshing || !!snapshotAction} aria-label={refreshing?"刷新中":"刷新用户数据"} title="刷新用户数据"><Refresh aria-hidden="true"/></button>
         </div>
       </header>
 
@@ -5168,6 +5172,47 @@ function LoadingFeatureIcon() {
   </div>;
 }
 
+function AdminSectionNav({sections}) {
+  const [current,setCurrent]=useState(sections[0]?.[0]);
+  const ref=useRef(null);
+  const ids=sections.map(([id])=>id).join("|");
+  useEffect(()=>{
+    let frame=0;
+    const update=()=>{
+      frame=0;
+      const nav=ref.current;
+      const threshold=(nav?.getBoundingClientRect().bottom || 0)+36;
+      const candidates=ids.split("|").map(id=>document.getElementById(id)).filter(Boolean);
+      const reached=candidates.filter(el=>el.getBoundingClientRect().top<=threshold);
+      const active=(reached.at(-1)||candidates[0])?.id;
+      if(active) setCurrent(active);
+    };
+    const onScroll=()=>{ if(!frame) frame=requestAnimationFrame(update); };
+    onScroll();window.addEventListener("scroll",onScroll,{passive:true});window.addEventListener("resize",onScroll);
+    return()=>{window.removeEventListener("scroll",onScroll);window.removeEventListener("resize",onScroll);if(frame)cancelAnimationFrame(frame);};
+  },[ids]);
+  useEffect(()=>{
+    const nav=ref.current, link=nav?.querySelector('[aria-current="location"]');
+    if (!nav||!link||nav.scrollWidth<=nav.clientWidth) return;
+    if (link.offsetLeft < nav.scrollLeft || link.offsetLeft+link.offsetWidth > nav.scrollLeft+nav.clientWidth)
+      nav.scrollTo({left:Math.max(0,link.offsetLeft-10),behavior:"auto"});
+  },[current]);
+  return <nav className="overview-nav" ref={ref} aria-label="概览目录">{sections.map(([id,label,Icon])=>
+    <a key={id} href={`#${id}`} aria-current={current===id?"location":undefined} onClick={()=>setCurrent(id)}><Icon aria-hidden="true"/><span>{label}</span></a>)}</nav>;
+}
+
+function AdminSummaryStrip({overview}) {
+  const visits=overview?.pageVisits;
+  const ai=overview?.aiAnalytics?.accounts;
+  const number=new Intl.NumberFormat("zh-CN");
+  const rows=[
+    ...(visits?[["今日页面访问", visits.today, "次 · 今日未结束"],["近7天页面访问", visits.rolling7d,"次 · 滚动168小时"]]:[]),
+    ...(ai?.status==="ok"?[["注册账户",ai.total,"个 · 现存账户"],["AI报告留存",`${ai.rate}%`,`${ai.withReport} 个注册账户`]]:[])
+  ];
+  if(!rows.length)return null;
+  return <dl className="admin-summary-strip" aria-label="关键指标">{rows.map(([label,value,note])=><div key={label}><dt>{label}</dt><dd>{typeof value==="number"?number.format(value):value}</dd><small>{note}</small></div>)}</dl>;
+}
+
 function AdminApp() {
   const [status, setStatus] = useState("loading");
   const [password, setPassword] = useState("");
@@ -5225,7 +5270,7 @@ function AdminApp() {
 
   useEffect(() => {
     document.title = "数据后台 | 体重日历";
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", "#ead8b5");
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", "#ffffff");
     let robots = document.querySelector('meta[name="robots"]');
     if (!robots) {
       robots = document.createElement("meta");
@@ -5413,13 +5458,14 @@ function AdminApp() {
       ["overview-style", "样式偏好", Heart], ["overview-operations", "用户管理与运维", GearSix]];
     return <main className="admin-shell admin-overview admin-integrated" aria-label="数据后台">
       <header className="admin-header overview-header">
-        <div><span>体重日历</span><h1>用户概览</h1></div>
+        <div><span>体重日历 {overview?.asOf && <>· <time dateTime={overview.asOf}>{overview.asOf}</time></>}</span><h1>数据看板</h1></div>
         <div className="admin-header-actions overview-actions">
-          <button type="button" className="admin-secondary admin-icon-action" disabled={busy || !!snapshotAction} onClick={() => { void loadOverview(); setRevision(v => v + 1); }} aria-label="刷新"><ArrowsLeftRight aria-hidden="true" />{busy ? "刷新中" : "刷新"}</button>
-          <button type="button" className="admin-secondary admin-icon-action" onClick={logout}><SignOut aria-hidden="true" />退出</button>
+          <button type="button" className="admin-secondary admin-icon-only" disabled={busy || !!snapshotAction} onClick={() => { void loadOverview(); setRevision(v => v + 1); }} aria-label={busy?"刷新中":"刷新"} title="刷新"><Refresh aria-hidden="true" /></button>
+          <button type="button" className="admin-secondary admin-icon-only" onClick={logout} aria-label="退出" title="退出"><SignOut aria-hidden="true" /></button>
         </div>
       </header>
-      <nav className="overview-nav" aria-label="概览目录">{sections.map(([id, label, Icon]) => <a key={id} href={`#${id}`}><Icon aria-hidden="true" />{label}</a>)}</nav>
+      <AdminSectionNav sections={sections} />
+      <AdminSummaryStrip overview={overview} />
       <AdminRecentActivity data={recent} error={recentError} />
       <AdminOverview data={overview} error={error} />
       {dashboard && opsError && <p className="overview-context" role="alert">{opsError}</p>}

@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { formatKg, inclusiveDateSpan } from "./lib/calendar.js";
+import { formatKg, inclusiveDateSpan, normalizeWeightUnit, weightUnitSymbol, gramsToUnit, weightProgressSummary } from "./lib/calendar.js";
+import { X, Check, CaretDown } from "./icons.jsx";
 import ChartScrubber from "./ChartScrubber.jsx";
 
 const PAGE_LABELS = { calendar: "体重日历", settings: "设置", "ai-analysis": "AI 健康建议", "cloud-sync": "云端同步", donation: "打赏作者", about: "关于与隐私" };
@@ -162,7 +163,7 @@ function VisitUserRow({ visitor, onDetail }) {
   );
 }
 
-function WeightTrend({ records }) {
+function WeightTrend({ records, profile }) {
   const hasRecords = Boolean(records?.length);
   const plotRef = useRef(null);
   const [plotWidth, setPlotWidth] = useState(320);
@@ -178,9 +179,29 @@ function WeightTrend({ records }) {
     observer.observe(plot);
     return () => observer.disconnect();
   }, [hasRecords]);
-  if (!hasRecords) return <p className="admin-weight-trend-empty">记录跨度 —</p>;
-  const ordered = [...records].sort((left, right) => left.date.localeCompare(right.date));
-  const span = inclusiveDateSpan(ordered[0].date, ordered.at(-1).date);
+  const ordered = [...(records || [])].sort((left, right) => left.date.localeCompare(right.date));
+  const span = inclusiveDateSpan(ordered[0]?.date, ordered.at(-1)?.date);
+  const unit=normalizeWeightUnit(profile?.unit);
+  const symbol=weightUnitSymbol(unit);
+  const numeric=value => value == null ? "—" : gramsToUnit(value,unit).toFixed(2);
+  const absolute=value => value == null ? "—" : numeric(Math.abs(value));
+  const signed=value => value == null ? "—" : (value > 0 ? "+" : value < 0 ? "−" : "")+absolute(value);
+  const progress=weightProgressSummary(ordered[0]?.weightGrams ?? profile?.initialWeightGrams,
+    ordered.at(-1)?.weightGrams,profile?.targetWeightGrams);
+  const gapNote=progress.target==null?"未设置目标":progress.latest==null?"暂无最新记录":progress.achieved
+    ? (progress.gap===0?"已达到目标":`已达目标，${progress.gap>0?"高于":"低于"}目标 ${absolute(progress.gap)} ${symbol}`)
+     : `还需${progress.gap>0?"减少":"增加"}`;
+  const metric=(label,value,description)=><div><dt>{label}</dt><dd>{value}{value!=="—"&&value!=="已达目标"&&<small>{symbol}</small>}</dd><small>{description}</small></div>;
+  const metrics=<div className="admin-weight-key-metrics">
+    <div className="admin-weight-current"><span>最新体重</span><strong>{numeric(progress.latest)}{progress.latest!=null&&<small>{symbol}</small>}</strong><span>{ordered.at(-1)?.date || "暂无体重记录"}</span></div>
+    <dl className="admin-weight-metrics">
+      {metric("初始体重",numeric(progress.first),ordered[0]?.date || (progress.first!=null?"已设置初始体重":"暂无初始记录"))}
+      {metric("累计变化",signed(progress.change),progress.change==null?"暂无变化记录":progress.change<0?"较初始减少":progress.change>0?"较初始增加":"较初始持平")}
+      {metric("目标体重",numeric(progress.target),progress.target==null?"未设置":"账户设定")}
+      {metric("距目标",progress.achieved?"已达目标":numeric(progress.remaining),gapNote)}
+    </dl>
+  </div>;
+  if (!hasRecords) return <div className="admin-weight-trend" aria-label="暂无体重记录">{metrics}<p className="admin-weight-trend-empty">记录跨度 —</p></div>;
   const values = ordered.map((record) => record.weightGrams / 1000);
   const low = Math.min(...values);
   const high = Math.max(...values);
@@ -192,12 +213,12 @@ function WeightTrend({ records }) {
   const plotPoints = ordered.map((record, index) => ({
     x: ordered.length === 1 ? plotWidth / 2 : xPad + (index / (ordered.length - 1)) * Math.max(1, plotWidth - 2 * xPad),
     y: 118 - ((record.weightGrams / 1000 - low) / spread) * 100,
-    label: record.date, value: formatKg(record.weightGrams) + " kg",
+    label: record.date, value: numeric(record.weightGrams) + " " + symbol,
   }));
   const points = plotPoints.map(p => p.x + "," + p.y).join(" ");
   return (
     <div className="admin-weight-trend" aria-label={`体重趋势，共 ${ordered.length} 条记录`}>
-      <div><strong>{formatKg(ordered.at(-1).weightGrams)} kg</strong><span>最新 · {ordered.at(-1).date}</span></div>
+      {metrics}
       <div className="admin-weight-trend-plot" ref={plotRef}>
         <ChartScrubber width={plotWidth} height={plotHeight} plotTop={plotTop} plotBottom={plotBottom} points={plotPoints}
           label="该用户的体重趋势折线图">
@@ -249,7 +270,7 @@ function AdminRemarkEditor({ user, kind, onSaved }) {
           onChange={(event) => setValue(event.target.value)}
           onKeyDown={(event) => { if (event.key === "Enter") void save(); }}
         />
-        <button type="button" className="admin-secondary" onClick={() => void save()} disabled={saving || !dirty}>{saving ? "保存中" : "保存"}</button>
+        <button type="button" className="admin-secondary admin-icon-action" onClick={() => void save()} disabled={saving || !dirty}><Check aria-hidden="true" />{saving ? "保存中" : "保存"}</button>
         {error && <span className="admin-remark-error" role="alert">{error}</span>}
       </dd>
     </div>
@@ -286,12 +307,10 @@ export function AdminUserModal({ detail, activeUsers, localUsers, onClose, onRem
     return () => { document.body.style.overflow = previousOverflow; window.removeEventListener("keydown", closeOnEscape); };
   }, [closing]);
 
-  const profile = activeUsers.find((user) => user.id === detail.userId)
-    || localUsers.find((user) => user.id === detail.userId)
-    || null;
-  const profileKind = profile
-    ? activeUsers.some((user) => user.id === profile.id) ? "account" : "local"
-    : null;
+  // Registered and local numeric IDs live in different namespaces.
+  const profileKind = detail.kind === "account" ? "account" : "local";
+  const profile = (profileKind==="account"?activeUsers:localUsers)
+    .find(user=>user.id===detail.userId) || null;
 
   const visits = useMemo(() => {
     if (!journey) return [];
@@ -315,7 +334,7 @@ export function AdminUserModal({ detail, activeUsers, localUsers, onClose, onRem
     <section className="admin-user-modal" role="dialog" aria-modal="true" aria-label="用户详情">
       <div className="admin-section-title">
         <h2>用户详情</h2>
-        <button type="button" className="admin-secondary" onClick={requestClose}>关闭</button>
+        <button type="button" className="admin-secondary admin-icon-only" aria-label="关闭" title="关闭" onClick={requestClose}><X aria-hidden="true"/></button>
       </div>
       <div className="admin-visits-detail-head">
         <div className="admin-visits-detail-identity">
@@ -330,20 +349,23 @@ export function AdminUserModal({ detail, activeUsers, localUsers, onClose, onRem
       </div>
       {profile && (
         <div className="admin-visits-detail-profile">
-          <h3>基础信息</h3>
-          <dl className="admin-meta">
+          <h3>体重趋势</h3>
+          <WeightTrend records={profile.records || []} profile={profile} />
+          <details className="admin-profile-basic">
+            <summary><span>其他基本信息</span><CaretDown aria-hidden="true" /></summary>
+            <dl className="admin-meta">
             <AdminRemarkEditor
               user={profile}
               kind={profileKind}
               onSaved={(remarkName) => onRemarkSaved && onRemarkSaved(profileKind, profile.id, remarkName)}
             />
             <div><dt>初始日期</dt><dd>{profile.initialDate || "未设置"}</dd></div>
-            <div><dt>初始体重</dt><dd>{profile.initialWeightGrams ? `${formatKg(profile.initialWeightGrams)} kg` : "未设置"}</dd></div>
+            <div><dt>初始体重</dt><dd>{profile.initialWeightGrams ? `${gramsToUnit(profile.initialWeightGrams,profile.unit).toFixed(2)} ${weightUnitSymbol(profile.unit)}` : "未设置"}</dd></div>
             <div><dt>身高</dt><dd>{profile.heightCm ? `${profile.heightCm} cm` : "未填写"}</dd></div>
             <div><dt>估算体脂</dt><dd>{profile.bodyFatPercent ? `${profile.bodyFatPercent}%` : "未填写"}</dd></div>
             <div><dt>体重记录</dt><dd>{profile.records?.length || 0} 条</dd></div>
-          </dl>
-          <WeightTrend records={profile.records || []} />
+            </dl>
+          </details>
         </div>
       )}
       <div className="admin-visits-detail-journey">

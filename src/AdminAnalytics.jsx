@@ -1,4 +1,5 @@
 import { Fragment, useState } from "react";
+import { CaretUp, CaretDown } from "./icons.jsx";
 
 const PAGE_LABELS = { calendar: "体重日历", settings: "设置", "ai-analysis": "AI 健康建议", "cloud-sync": "云端同步", donation: "打赏作者", about: "关于与隐私" };
 const pageLabel = (key) => PAGE_LABELS[key] || key || "未知页面";
@@ -34,7 +35,7 @@ function SortableHeader({ column, sortKey, direction, onSort }) {
         onClick={() => onSort(column.key)}
       >
         <span>{column.label}</span>
-        {active && <span className="admin-sort-direction" aria-hidden="true">{direction === "asc" ? "↑" : "↓"}</span>}
+        {active && <span className="admin-sort-direction" aria-hidden="true">{direction === "asc" ? <CaretUp aria-hidden="true"/> : <CaretDown aria-hidden="true"/>}</span>}
       </button>
     </th>
   );

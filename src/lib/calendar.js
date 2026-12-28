@@ -111,6 +111,20 @@ export function formatWeight(grams, unit = "kg") {
   return rounded.replace(/\.00$/, "").replace(/(\.\d)0$/, "$1");
 }
 
+// Goal progress is directional: once a weight-loss/gain target has been met
+// or passed it has no remaining work, even if the absolute gap is nonzero.
+export function weightProgressSummary(firstGrams, latestGrams, targetGrams) {
+  const valid = value => Number.isFinite(value) && value > 0;
+  const first = valid(firstGrams) ? firstGrams : null;
+  const latest = valid(latestGrams) ? latestGrams : null;
+  const target = valid(targetGrams) ? targetGrams : null;
+  const change = first != null && latest != null ? latest - first : null;
+  if (target == null || latest == null) return {first,latest,target,change,gap:null,achieved:false,remaining:null};
+  const gap = latest - target;
+  const reached = gap === 0 || (first != null && ((target < first && latest <= target) || (target > first && latest >= target)));
+  return {first,latest,target,change,gap,achieved:reached,remaining:reached ? 0 : Math.abs(gap)};
+}
+
 export function maximumWeightInput(unit = "kg", maximumGrams = 999000) {
   return Math.floor((maximumGrams / UNIT_GRAMS[normalizeWeightUnit(unit)]) * 100) / 100;
 }

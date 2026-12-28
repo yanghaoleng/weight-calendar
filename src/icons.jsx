@@ -29,6 +29,8 @@ function withWeight(Component) {
 
 export const Backspace = withWeight(Iconoir.Erase);
 export const ArrowsLeftRight = withWeight(Iconoir.Repeat);
+export const Refresh = withWeight(Iconoir.Refresh);
+export const EditPencil = withWeight(Iconoir.EditPencil);
 export const ArrowLeft = withWeight(Iconoir.ArrowLeft);
 export const ArrowRight = withWeight(Iconoir.ArrowRight);
 export const ChartLineUp = withWeight(Iconoir.GraphUp);

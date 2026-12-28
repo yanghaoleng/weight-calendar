@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   calendarCells,
   inclusiveDateSpan,
+  weightProgressSummary,
   formatWeight,
   maximumWeightInput,
   normalizeWeightUnit,
@@ -92,4 +93,16 @@ test("inclusive calendar record span ignores viewing time zone and includes both
   assert.equal(inclusiveDateSpan("2026-02-30","2026-03-03"),null);
   assert.equal(inclusiveDateSpan("2026-12-27","2026-12-26"),null);
   assert.equal(inclusiveDateSpan(null,"2026-12-26"),null);
+});
+
+test("weight goal distance handles loss, gain, passed targets, maintenance and missing values", () => {
+  assert.deepEqual(weightProgressSummary(64000,58000,56000),{first:64000,latest:58000,target:56000,change:-6000,gap:2000,achieved:false,remaining:2000});
+  assert.equal(weightProgressSummary(64000,55000,56000).achieved,true);
+  assert.equal(weightProgressSummary(64000,55000,56000).remaining,0);
+  assert.equal(weightProgressSummary(52000,55000,58000).remaining,3000);
+  assert.equal(weightProgressSummary(52000,59000,58000).achieved,true);
+  assert.equal(weightProgressSummary(58000,57000,58000).remaining,1000);
+  assert.equal(weightProgressSummary(58000,58000,58000).achieved,true);
+  assert.equal(weightProgressSummary(58000,58000,null).gap,null);
+  assert.equal(weightProgressSummary(58000,null,54000).change,null);
 });
