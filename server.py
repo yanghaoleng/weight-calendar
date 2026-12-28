@@ -3394,6 +3394,49 @@ class Database:
         )
         return {"day": day, "visitors": combined}
 
+    def admin_recovery_candidates(self, identifier: object, phone_last4: object) -> dict:
+        """Constrained existing-identity lookup, not authentication or reset.
+
+        Match an exact existing nickname/remark or a known account #ID first,
+        limit candidate work, then verify the user-supplied tail using the
+        existing salted verifier. No credential/telephone decryption or
+        personal record fields enter the result.
+        """
+        tail = validate_phone_last4(phone_last4)
+        if not isinstance(identifier, str) or not identifier.strip() or len(identifier.strip()) > 50:
+            raise AppError("请输入准确的昵称、备注名或账户编号")
+        identity = identifier.strip()
+        with self.connect() as connection:
+            if identity.startswith("#"):
+                if not re.fullmatch(r"#[1-9][0-9]{0,9}", identity):
+                    raise AppError("账户编号格式不正确，请使用 #编号")
+                rows = connection.execute("""
+                    SELECT id,display_name,phone_last4_salt,phone_last4_hash
+                    FROM users WHERE id=? AND phone_last4_salt IS NOT NULL
+                      AND phone_last4_hash IS NOT NULL
+                """, (int(identity[1:]),)).fetchall()
+            else:
+                rows = connection.execute("""
+                    SELECT id,display_name,phone_last4_salt,phone_last4_hash
+                    FROM users WHERE (display_name=? COLLATE NOCASE OR remark_name=? COLLATE NOCASE)
+                      AND phone_last4_salt IS NOT NULL AND phone_last4_hash IS NOT NULL
+                    ORDER BY id LIMIT 11
+                """, (identity,identity)).fetchall()
+        if len(rows)>10:
+            raise AppError("匹配范围过宽，请补充准确账户编号")
+        results = []
+        for row in rows:
+            try:
+                candidate = self._hash_phone_last4(tail, bytes.fromhex(row["phone_last4_salt"]))
+            except (TypeError, ValueError):
+                continue
+            if not hmac.compare_digest(candidate, row["phone_last4_hash"]):
+                continue
+            display = str(row["display_name"] or "")
+            masked = display[:1] + "••" if len(display)>1 else ("•" if display else "未设置昵称")
+            results.append({"id":int(row["id"]),"maskedName":masked})
+        return {"candidates":results}
+
     def admin_search_users(self, query: str) -> dict:
         """按昵称 / ID / 位置 / 手机尾号 / 密码模糊搜索用户。"""
         keyword = (query or "").strip()
@@ -3984,6 +4027,8 @@ class WeightCalendarHandler(BaseHTTPRequestHandler):
     production = False
     login_limiter = SlidingRateLimiter()
     admin_limiter = SlidingRateLimiter(limit=6, window_seconds=900)
+    admin_recovery_limiter = SlidingRateLimiter(limit=6, window_seconds=900)
+    admin_recovery_global_limiter = SlidingRateLimiter(limit=24, window_seconds=900)
     passcode_check_limiter = SlidingRateLimiter(limit=20, window_seconds=600)
     local_state_limiter = SlidingRateLimiter(limit=240, window_seconds=3600)
     local_behavior_limiter = SlidingRateLimiter(limit=1200, window_seconds=3600)
@@ -4212,6 +4257,16 @@ class WeightCalendarHandler(BaseHTTPRequestHandler):
             self._check_origin()
             payload = self._read_json()
             path = urlparse(self.path).path
+            if path == "/api/admin/recovery-lookup":
+                self.database.require_admin_session(self._admin_token())
+                # No query strings (the caller-supplied tail stays in the body).
+                if urlparse(self.path).query:
+                    raise AppError("请使用受保护的查找表单")
+                self.admin_recovery_limiter.check(f"recovery-lookup:{self.client_key}")
+                self.admin_recovery_global_limiter.check("recovery-lookup-global")
+                self._send_json(HTTPStatus.OK, self.database.admin_recovery_candidates(
+                    payload.get("identifier"), payload.get("phoneLast4")))
+                return
             if path == "/api/admin/snapshots":
                 self.database.require_admin_session(self._admin_token())
                 snapshot = self.database.create_snapshot("manual")

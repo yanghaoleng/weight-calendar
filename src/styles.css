@@ -5840,3 +5840,24 @@ html[data-admin-input="keyboard"] .admin-login .admin-login-keypad .pin-keypad b
 .ai-success-total { display:flex; justify-content:space-between; align-items:center; gap:10px; margin:.7rem 0; color:var(--overview-soft); font-size:.82rem; }
 .ai-success-total strong { color:var(--admin-ink); font-size:1.1rem; }
 @media(max-width:420px) { .ai-period-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+
+/* Authenticated, strictly scoped account lookup. */
+.admin-recovery-lookup { margin:0 0 15px; }
+.admin-recovery-toggle { display:inline-flex; align-items:center; gap:7px; background:transparent; }
+.admin-recovery-toggle svg { width:18px;height:18px;flex:none; }
+.admin-recovery-toggle svg:last-child { width:15px;height:15px; }
+.admin-recovery-panel { margin:8px 0 0;padding:14px;border-radius:12px;background:var(--admin-surface); }
+.admin-recovery-panel p { margin:0 0 10px;color:var(--admin-muted);font-size:.82rem;line-height:1.55; }
+.admin-recovery-form { display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,.8fr) auto;align-items:end;gap:10px; }
+.admin-recovery-form label { display:grid;gap:6px;min-width:0;font-size:.8rem;color:var(--admin-muted); }
+.admin-recovery-form input { min-width:0;width:100%;height:42px;padding:8px 10px;border:1px solid var(--admin-line);border-radius:9px;color:var(--admin-ink);background:transparent; }
+.admin-recovery-form input:focus { border-color:var(--admin-accent); }
+.admin-recovery-form button { min-height:42px;white-space:nowrap; }
+.admin-recovery-results { margin-top:12px; }
+.admin-recovery-results ul { list-style:none;padding:0;margin:4px 0 0;display:grid;gap:5px; }
+.admin-recovery-results li { display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 11px;background:var(--admin-surface-soft);border-radius:9px;font-size:.88rem; }
+.admin-recovery-results li span { font-size:.79rem;color:var(--admin-muted); }
+.admin-recovery-panel .admin-recovery-note { margin:12px 0 0; }
+.admin-recovery-panel .admin-recovery-error { margin-top:10px;color:var(--admin-danger); }
+@media (max-width:560px) { .admin-recovery-form { grid-template-columns:minmax(0,1fr) minmax(0,.7fr);gap:8px; }
+  .admin-recovery-form button { grid-column:1/-1; } }

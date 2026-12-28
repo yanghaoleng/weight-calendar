@@ -5015,6 +5015,63 @@ function AdminUserTable({ users, today, query = "", onOpenDetail, onRemarkSaved 
   );
 }
 
+function AdminRecoveryLookup() {
+  const [open,setOpen] = useState(false);
+  const [identifier,setIdentifier] = useState("");
+  const [tail,setTail] = useState("");
+  const [result,setResult] = useState(null);
+  const [error,setError] = useState("");
+  const [busy,setBusy] = useState(false);
+  const requestRef = useRef(null);
+
+  useEffect(() => () => requestRef.current?.abort(), []);
+
+  const reset = () => {
+    requestRef.current?.abort();
+    requestRef.current = null;
+    setIdentifier(""); setTail(""); setResult(null); setError(""); setBusy(false);
+  };
+
+  const search = async event => {
+    event.preventDefault();
+    if (busy || !identifier.trim() || !/^\d{4}$/.test(tail)) return;
+    const controller=new AbortController();
+    requestRef.current=controller;
+    const payload={identifier:identifier.trim(),phoneLast4:tail};
+    setTail(""); setError(""); setResult(null); setBusy(true);
+    try {
+      const response=await api("/api/admin/recovery-lookup", {
+        method:"POST", body:JSON.stringify(payload), signal:controller.signal, cache:"no-store"
+      });
+      if (!controller.signal.aborted) setResult(response.candidates || []);
+    } catch (err) {
+      if (!controller.signal.aborted) setError(err.message || "暂时无法查找，请稍后重试");
+    } finally {
+      if (requestRef.current===controller) { requestRef.current=null; setBusy(false); }
+    }
+  };
+
+  return <div className="admin-recovery-lookup">
+    <button type="button" className="admin-secondary admin-recovery-toggle" aria-expanded={open}
+      aria-controls="admin-recovery-lookup-panel" onClick={()=>{if(open) reset();setOpen(!open);}}>
+      <ShieldCheck aria-hidden="true" /><span>按手机尾号查找账户</span>{open?<CaretUp aria-hidden="true"/>:<CaretDown aria-hidden="true"/>}
+    </button>
+    {open && <section id="admin-recovery-lookup-panel" className="admin-recovery-panel" aria-label="查找账户">
+      <p>填写用户提供的准确手机后四位及已知昵称、备注名或 #账户编号；未设置尾号的账户无法这样查找。</p>
+      <form className="admin-recovery-form" onSubmit={search} autoComplete="off">
+        <label>已知昵称／#账户编号<input type="text" value={identifier} maxLength={50} placeholder="准确昵称、备注名或 #编号" onChange={e=>setIdentifier(e.target.value)} autoComplete="off" spellCheck={false}/></label>
+        <label>手机后四位<input type="text" value={tail} inputMode="numeric" maxLength={4} placeholder="4 位数字" onChange={e=>setTail(e.target.value.replace(/[^0-9]/g,"").slice(0,4))} autoComplete="off" spellCheck={false}/></label>
+        <button className="admin-primary" type="submit" disabled={busy || !identifier.trim() || !/^\d{4}$/.test(tail)}>{busy?"查找中…":"查找账户"}</button>
+      </form>
+      {error && <p role="alert" className="admin-recovery-error">{error}</p>}
+      {result && <div className="admin-recovery-results" role="status">
+        {result.length?<><p>可能匹配的账户</p><ul>{result.map(item=><li key={item.id}><strong>{item.maskedName}</strong><span>#{item.id}</span></li>)}</ul></>:<p>未匹配到已设置尾号的现存账户。</p>}
+      </div>}
+      <p className="admin-recovery-note">仅帮助定位账户，不是身份验证，也不会显示密码或直接重置。找回账户需要先确认本人身份。</p>
+    </section>}
+  </div>;
+}
+
 function AdminDashboard({
   data,
   onRefresh,
@@ -5044,6 +5101,7 @@ function AdminDashboard({
       <section className="admin-section">
         <div className="admin-section-title"><h2>用户</h2><span>{data.activeUsers.length + (data.localUsers?.length || 0)} 人</span></div>
         <p className="admin-security-note">注册用户与未注册用户统一管理。点击任意用户，在弹窗中查看资料、行为和个性化设置。</p>
+        <AdminRecoveryLookup />
         <div className="admin-users">
           <AdminUserTable
             users={[
