@@ -347,6 +347,79 @@ def _traffic_breakdown(conn, start, today, zone):
     }
 
 
+AI_FREQUENCY = ("1", "2–3", "4–7", "≥8")
+
+
+def _ai_analytics(conn, today):
+    # Report evidence counts presence of a saved result / timestamp only,
+    # never selects report content. Local client and cloud account are
+    # distinct observable identities; linked local clients are excluded.
+    registered, preserved = conn.execute("""
+        SELECT COUNT(*), COALESCE(SUM(ai_report_generated_at IS NOT NULL),0) FROM users
+    """).fetchone()
+    observed, observed_preserved = conn.execute("""
+        SELECT COUNT(*), COALESCE(SUM(ai_report_generated_at IS NOT NULL),0)
+        FROM users u WHERE EXISTS (SELECT 1 FROM behavior_events e
+          WHERE e.user_id=u.id AND e.event_type='page_view' AND e.page_key='calendar')
+    """).fetchone()
+    local, local_preserved = conn.execute("""
+        SELECT COUNT(*), COALESCE(SUM(ai_report_json IS NOT NULL),0)
+        FROM local_clients l WHERE NOT EXISTS
+          (SELECT 1 FROM local_client_links x WHERE x.client_uid=l.client_uid)
+    """).fetchone()
+    def adoption(n, total):
+        if not total: return {"status": "no_data"}
+        if not _safe_split(n,total): return {"status": "protected"}
+        return {"status": "ok", "total": total, "withReport": n, "rate": round(100*n/total,1)}
+
+    def activity(table, field, start, end):
+        # Called only with fixed internal names, without user-supplied SQL.
+        count, times = conn.execute(f"""
+            SELECT COUNT(DISTINCT subject_hash), COALESCE(SUM({field}),0)
+            FROM {table} WHERE usage_day BETWEEN ? AND ?
+        """, (start,end)).fetchone()
+        if not count: return {"status":"no_data"}
+        if count < MIN_GROUP: return {"status":"protected"}
+        return {"status":"ok","subjects":count,"times":times,"average":round(times/count,2)}
+
+    def distribution(table, field, start, end):
+        counts=[0]*4
+        for bucket, n in conn.execute(f"""
+            SELECT CASE WHEN n=1 THEN 0 WHEN n<=3 THEN 1 WHEN n<=7 THEN 2 ELSE 3 END, COUNT(*)
+            FROM (SELECT SUM({field}) n FROM {table} WHERE usage_day BETWEEN ? AND ? GROUP BY subject_hash)
+            GROUP BY 1
+        """,(start,end)):
+            counts[bucket]=n
+        return _ordered(counts,AI_FREQUENCY)
+    end=today.isoformat()
+    start7=(today-timedelta(days=6)).isoformat()
+    start30=(today-timedelta(days=29)).isoformat()
+    first,last = conn.execute("SELECT MIN(usage_day),MAX(usage_day) FROM ai_daily_usage WHERE usage_day <= ?", (end,)).fetchone()
+    retained={"status":"no_data"}
+    if first:
+        retained=activity("ai_daily_usage","request_count",first,end)
+    attempts={
+        "first":first,"last":last,"retained":retained,
+        "sevenDays":activity("ai_daily_usage","request_count",start7,end),
+        "thirtyDays":activity("ai_daily_usage","request_count",start30,end),
+        "distribution":distribution("ai_daily_usage","request_count",start30,end),
+    }
+    row=conn.execute("SELECT started_at FROM ai_success_meta WHERE id=1").fetchone()
+    since=conn.execute("SELECT date(started_at,'+8 hours') FROM ai_success_meta WHERE id=1").fetchone()
+    started=since[0] if since else None
+    success={"startedAt":row[0] if row else None,"startedDay":started}
+    for key, start in (("sevenDays",start7),("thirtyDays",start30)):
+        success[key]=activity("ai_success_subject_daily","success_count",start,end)
+        success[key]["partial"]=not started or started >= start
+    success["distribution"]=distribution("ai_success_subject_daily","success_count",start30,end)
+    completed=conn.execute("SELECT COALESCE(SUM(success_count),0) FROM ai_success_daily WHERE usage_day <= ?", (end,)).fetchone()[0]
+    recentSubjects=conn.execute("SELECT COUNT(DISTINCT subject_hash) FROM ai_success_subject_daily WHERE usage_day <= ?",(end,)).fetchone()[0]
+    success["total"]={"status":"ok","times":completed} if recentSubjects>=MIN_GROUP else {"status":"protected" if completed else "no_data"}
+    return {"accounts":adoption(preserved,registered), "observedAccounts":adoption(observed_preserved,observed),
+            "localClients":adoption(local_preserved,local), "allKnown":adoption(preserved+local_preserved,registered+local),
+            "attempts":attempts,"success":success}
+
+
 def aggregate_overview(conn, today, zone, *, now=None):
     """Reads only frozen, fixed-shape aggregate queries. No identifiers leave SQL."""
     if zone.key != TIME_ZONE:
@@ -439,6 +512,7 @@ def aggregate_overview(conn, today, zone, *, now=None):
         "asOf": today.isoformat(),
         "timeZone": TIME_ZONE,
         "minimumGroup": MIN_GROUP,
+        "aiAnalytics": _ai_analytics(conn,today),
         "body": body,
         "weightTrends": _weight_trends(conn, today),
         "pageVisits": _page_visits(conn, today, zone, now or datetime.now(timezone.utc)),

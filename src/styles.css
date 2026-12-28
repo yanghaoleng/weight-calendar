@@ -5772,3 +5772,22 @@ body:has(.admin-login) {
 @media (prefers-reduced-motion:reduce) {
   .admin-integrated :is(.admin-visits-tabs button,.admin-sort-button,.overview-pv-ranges button,.admin-sort-direction) { animation:none!important;transition:none!important; }
 }
+
+/* Protected AI analytics uses the existing overview palette and responsive grid. */
+.overview-ai-adoption { margin-bottom:12px; }
+.overview-ai-adoption article { min-width:0; }
+.overview-ai-adoption meter { appearance:none; display:block; width:100%; height:9px; margin:.7rem 0; border:0; color:var(--overview-fill); }
+.overview-ai-adoption meter::-webkit-meter-bar { background:var(--overview-rail); border:0; border-radius:999px; }
+.overview-ai-adoption meter::-webkit-meter-optimum-value { background:var(--overview-fill); border-radius:999px; }
+.overview-ai-adoption meter::-moz-meter-bar { background:var(--overview-fill); border-radius:999px; }
+.overview-ai-activity article { min-width:0; }
+.ai-period-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; margin:12px 0 18px; }
+.ai-activity-period { min-width:0; background:#f6e9df; border-radius:10px; padding:10px; }
+.ai-activity-period h4,.ai-frequency-title { font-size:.81rem; margin:0 0 .4rem; color:var(--overview-soft); }
+.ai-activity-period h4 small { font-size:.68rem; }
+.ai-activity-period strong { font-size:clamp(1.2rem,2.7vw,1.6rem); font-variant-numeric:tabular-nums; }
+.ai-activity-period strong small { font-size:.73rem; }
+.ai-activity-period p { font-size:.73rem; line-height:1.45; margin:.4rem 0 0; color:var(--overview-soft); overflow-wrap:anywhere; }
+.ai-success-total { display:flex; justify-content:space-between; align-items:center; gap:10px; margin:.7rem 0; color:var(--overview-soft); font-size:.82rem; }
+.ai-success-total strong { color:var(--admin-ink); font-size:1.1rem; }
+@media(max-width:420px) { .ai-period-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }

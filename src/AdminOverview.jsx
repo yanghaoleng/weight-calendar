@@ -8,13 +8,13 @@ const kindLabel = {
   protectedGroup: "合并展示",
 };
 
-function Bars({ data, suffix = "" }) {
+function Bars({ data, suffix = "", unit = "人" }) {
   if (!data || data.status === "no_data") return <p className="overview-empty">暂无符合统计口径的数据。</p>;
   if (data.status !== "ok") return <p className="overview-empty">样本或补集不足，暂不展示。</p>;
   return <>
     <p className="overview-sample">{data.coverage
       ? <>覆盖 <strong>{count.format(data.coverage.observed)}</strong> / {count.format(data.coverage.eligibleAccounts)} 个现存注册账户</>
-      : <>统计 <strong>{count.format(data.sample)}</strong> 人</>}</p>
+      : <>统计 <strong>{count.format(data.sample)}</strong> {unit}</>}</p>
     <ul className="overview-bars">
       {data.bins.map(({ label, count: n, kind }) => {
         const percent = Math.round(n / data.sample * 1000) / 10;
@@ -22,8 +22,8 @@ function Bars({ data, suffix = "" }) {
           <li key={label}>
             <div className="overview-bar-label"><span>{label}{suffix && <> {suffix}</>}
               {kind && <small>{kindLabel[kind]}</small>}
-            </span><strong>{count.format(n)} 人 <small>{percent}%</small></strong></div>
-            <meter min="0" max={data.sample} value={n} aria-label={`${label}：${n} 人，占 ${percent}%`} />
+            </span><strong>{count.format(n)} {unit} <small>{percent}%</small></strong></div>
+            <meter min="0" max={data.sample} value={n} aria-label={`${label}：${n} ${unit}，占 ${percent}%`} />
           </li>
         );
       })}
@@ -206,6 +206,50 @@ function CloudAdoption({ data }) {
   </article>;
 }
 
+function AiReportAdoption({ title, data, note }) {
+  return <article className="overview-rate ai-adoption-rate"><h3>{title}</h3>
+    {data?.status === "ok" ? <>
+      <strong>{data.rate}%</strong>
+      <p>{count.format(data.withReport)} / {count.format(data.total)} 个身份留有报告</p>
+      <meter min="0" max={data.total} value={data.withReport} aria-label={`${title}：${data.rate}%`} />
+    </> : <p className="overview-empty">{data?.status === "protected" ? "样本或补集不足" : "暂无记录"}</p>}
+    <p>{note}</p>
+  </article>;
+}
+function AiActivityPeriod({ title, value }) {
+  return <div className="ai-activity-period"><h4>{title}{value?.partial && <small> · 部分覆盖</small>}</h4>
+    {value?.status === "ok" ? <>
+      <strong>{count.format(value.times)} <small>次</small></strong>
+      <p>{count.format(value.subjects)} 个请求身份 · 平均 {value.average.toFixed(2)} 次</p>
+    </> : <p className="overview-empty">{value?.status === "protected" ? "样本不足，暂不展示" : "覆盖期间暂无记录"}</p>}
+  </div>;
+}
+function AiAnalytics({ data }) {
+  const {attempts, success}=data;
+  return <section id="overview-ai" className="admin-section overview-section" aria-labelledby="ai-heading">
+    <div className="admin-section-title"><h2 id="ai-heading">AI 分析</h2><span>报告覆盖与实际请求频次</span></div>
+    <p>报告留存表示至少保留了一份 AI 报告，不代表完整的历史成功次数。云端账户与未关联本地客户端分别统计，身份数不等于自然人数。</p>
+    <div className="overview-grid overview-ai-adoption">
+      <AiReportAdoption title="可识别身份覆盖" data={data.allKnown} note="现存注册账户＋未关联本地客户端" />
+      <AiReportAdoption title="注册账户覆盖" data={data.accounts} note={data.observedAccounts?.status === "ok" ? `有日历打开记录的 ${count.format(data.observedAccounts.total)} 个注册账户中，${count.format(data.observedAccounts.withReport)} 个留有报告。` : "注册账户有报告生成时间即计入"} />
+      <AiReportAdoption title="本地客户端覆盖" data={data.localClients} note="未绑定云账户的客户端有保存报告即计入" />
+    </div>
+    <div className="overview-grid overview-usage overview-ai-activity">
+      <article><h3>历史请求频次 <small>含失败及重试</small></h3>
+        <p>配额占用发生在调用模型之前，不等同于成功次数。保留约 40 日，最早现存记录 {attempts.first || "暂无"}，包含今日未结束部分。</p>
+        <div className="ai-period-grid"><AiActivityPeriod title="保留期合计" value={attempts.retained}/><AiActivityPeriod title="近 7 日" value={attempts.sevenDays}/><AiActivityPeriod title="近 30 日" value={attempts.thirtyDays}/></div>
+        <h4 className="ai-frequency-title">近 30 日请求次数分布</h4><Bars data={attempts.distribution} suffix="次" unit="个身份" />
+      </article>
+      <article><h3>成功分析频次 <small>新统计</small></h3>
+        <p>从 {success.startedDay || "启用统计后"} 起记录真实完成的接口响应，不重复计算报告打开、缓存和同步；成功重试生成新报告时计一次。过去次数未知，不计作零。</p>
+        <div className="ai-success-total"><span>自启用以来成功次数</span><strong>{success.total?.status==="ok"?count.format(success.total.times):success.total?.status==="protected"?"样本不足":"暂无完成记录"}</strong></div>
+        <div className="ai-period-grid"><AiActivityPeriod title="近 7 日" value={success.sevenDays}/><AiActivityPeriod title="近 30 日" value={success.thirtyDays}/></div>
+        <h4 className="ai-frequency-title">近 30 日成功次数分布</h4><Bars data={success.distribution} suffix="次" unit="个身份" />
+      </article>
+    </div>
+    <p className="overview-trend-privacy">按北京时间；请求身份为匿名请求标识，跨设备或本地转云端可能重复。过小样本合并或隐藏。看板不读取报告正文。</p>
+  </section>;
+}
 export default function AdminOverview({ data, error }) {
   return (
     <>
@@ -251,6 +295,8 @@ export default function AdminOverview({ data, error }) {
             {data.cloudAdoption && <CloudAdoption data={data.cloudAdoption} />}
           </div>
         </section>
+
+        {data.aiAnalytics && <AiAnalytics data={data.aiAnalytics} />}
 
         {data.trafficBreakdown && <section id="overview-traffic" className="admin-section overview-section" aria-labelledby="traffic-heading">
           <div className="admin-section-title"><h2 id="traffic-heading">设备与地区</h2><span>{data.trafficBreakdown.start} – {data.trafficBreakdown.end}</span></div>

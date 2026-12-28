@@ -1154,6 +1154,27 @@ class Database:
             self._expand_font_styles(connection)
             self._backfill_encrypted_passcodes(connection)
             self._initialize_recent_activity(connection)
+            # AI analytics contains successful-response counters only; no report
+            # content, input data, raw identity, IP, or credential ever enters it.
+            connection.executescript("""
+                CREATE TABLE IF NOT EXISTS ai_success_meta (
+                    id INTEGER PRIMARY KEY CHECK(id=1),
+                    started_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS ai_success_daily (
+                    usage_day TEXT PRIMARY KEY,
+                    success_count INTEGER NOT NULL CHECK(success_count >= 0)
+                );
+                CREATE TABLE IF NOT EXISTS ai_success_subject_daily (
+                    usage_day TEXT NOT NULL,
+                    subject_hash TEXT NOT NULL,
+                    success_count INTEGER NOT NULL CHECK(success_count > 0),
+                    PRIMARY KEY(usage_day, subject_hash)
+                );
+            """)
+            connection.execute("INSERT OR IGNORE INTO ai_success_meta (id,started_at) VALUES (1,?)", (iso_now(),))
+            connection.execute("DELETE FROM ai_success_subject_daily WHERE usage_day < ?",
+                               ((local_today() - timedelta(days=40)).isoformat(),))
         self.purge_expired_archived_accounts()
         self.purge_recent_activity()
         self._refresh_chinese_location_cache()
@@ -2409,7 +2430,24 @@ class Database:
                 (usage_day, subject_hash, next_count, timestamp),
             )
             connection.execute("DELETE FROM ai_daily_usage WHERE usage_day < ?", (cleanup_before,))
+            connection.execute("DELETE FROM ai_success_subject_daily WHERE usage_day < ?", (cleanup_before,))
         return max(0, limit - next_count)
+
+    def record_ai_success(self, subject: str) -> None:
+        # Count completed, validated model responses once per completed request.
+        # A retry that really produces a new response is another completion;
+        # merely opening, caching or syncing a report never calls this.
+        usage_day = local_today().isoformat()
+        subject_hash = hmac.new(self.secret, ("ai-success:" + subject).encode("utf-8"), hashlib.sha256).hexdigest()
+        cutoff = (local_today() - timedelta(days=40)).isoformat()
+        with self.connect() as connection:
+            connection.execute("""INSERT INTO ai_success_daily (usage_day, success_count)
+                VALUES (?,1) ON CONFLICT(usage_day) DO UPDATE SET success_count=success_count+1""", (usage_day,))
+            connection.execute("""INSERT INTO ai_success_subject_daily (usage_day,subject_hash,success_count)
+                VALUES (?,?,1) ON CONFLICT(usage_day,subject_hash) DO UPDATE SET success_count=success_count+1""",
+                (usage_day, subject_hash))
+            # Distinct use counts need only 7/30-day coverage.
+            connection.execute("DELETE FROM ai_success_subject_daily WHERE usage_day < ?", (cutoff,))
 
     def set_ai_report(self, user_id: int, report: object, input_signature: object = None) -> dict:
         if not isinstance(report, dict):
@@ -4202,6 +4240,7 @@ class WeightCalendarHandler(BaseHTTPRequestHandler):
                 saved_profile = self.database.set_ai_report(user_id, result, payload.get("inputSignature"))
                 result["account"] = saved_profile["account"]
                 result["remainingAnalysesToday"] = remaining
+                self.database.record_ai_success(f"cloud:{user_id}")
                 self._send_json(HTTPStatus.OK, result)
                 return
             if path == "/api/ai-analysis/local":
@@ -4246,6 +4285,7 @@ class WeightCalendarHandler(BaseHTTPRequestHandler):
                 result["inputSignature"] = signature
                 result["generatedAt"] = iso_now()
                 result["remainingAnalysesToday"] = remaining
+                self.database.record_ai_success(f"local:{client_uid or self.client_key}")
                 self._send_json(HTTPStatus.OK, result)
                 return
             if path == "/api/accounts/check-passcode":
