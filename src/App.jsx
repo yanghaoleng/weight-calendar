@@ -5339,18 +5339,15 @@ function AdminApp() {
   }
 
   return (
-    <main className="admin-login">
-      <div className="admin-login-card">
-        <div className="admin-lock"><LockKey /></div>
-        <h1>数据后台</h1>
-        <p>输入管理密码后查看聚合用户概览。</p>
+    <main className="admin-login" aria-label="数据后台密码验证">
+      <div className="admin-login-card admin-login-keypad">
         <div className={`pin-dots ${error ? "has-error" : ""}`} aria-label={`已输入 ${password.length} 位`}>
           {Array.from({ length: 6 }, (_, index) => (
             <span key={index} className={index < password.length ? "filled" : ""} />
           ))}
         </div>
-        <div className="admin-login-error" role={error ? "alert" : "status"}>{error || (busy ? "正在验证..." : "")}</div>
         <Keypad value={password} onChange={updatePassword} disabled={busy} />
+        <div className="admin-login-error" role={error ? "alert" : "status"}>{error || (busy ? "正在验证..." : "")}</div>
       </div>
     </main>
   );

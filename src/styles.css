@@ -5660,18 +5660,48 @@ body:has(.admin-login) {
 
 /* /data: one aligned, authenticated dashboard. */
 .admin-login .admin-login-card { width:min(330px,100%); padding:26px clamp(18px,5vw,30px); text-align:center; border:0; background:transparent; box-shadow:none; animation:admin-enter .32s cubic-bezier(.2,.8,.2,1) both; }
-.admin-login .admin-lock { margin:auto; width:42px;height:42px; }
-.admin-login .admin-lock svg { width:30px;height:30px; }
-.admin-login .admin-login-card h1 { margin:7px 0 0; font-size:25px; }
-.admin-login .admin-login-card>p { font-size:13px; }
-.admin-login .pin-keypad { gap:10px; }
-.admin-login .pin-keypad button { border:0;background:rgba(255,250,240,.48); border-radius:16px; min-height:57px; font-size:23px; font-weight:600; transition:transform 160ms cubic-bezier(.2,.8,.2,1), background-color 160ms ease-out; }
-.admin-login .pin-keypad button:active:not(:disabled) { transform:scale(.91); background:color-mix(in srgb,var(--admin-accent) 15%,#fffaf0); box-shadow:none; }
-.admin-login .pin-keypad .key-icon { background:transparent; }
-.admin-login .pin-dots { margin:24px auto 6px; gap:13px; }
-.admin-login .pin-dots span { width:11px;height:11px; border-color:color-mix(in srgb,var(--admin-accent) 56%,transparent); }
-.admin-login .pin-dots span.filled { animation:admin-pin-pop .26s cubic-bezier(.16,1,.32,1) both; }
-.admin-login .admin-login-error { min-height:36px; }
+/* The data-admin keypad has no persistent key tiles or group focus frame.
+   Hardware keyboard navigation remains visible on the individual focused key. */
+.admin-login .admin-login-keypad { width:min(350px,100%); padding:20px 12px 0; }
+.admin-login .admin-login-keypad .pin-keypad { gap:6px 8px; outline:none; }
+.admin-login .admin-login-keypad .pin-keypad:focus,
+.admin-login .admin-login-keypad .pin-keypad:focus-visible { outline:none; box-shadow:none; }
+.admin-login .admin-login-keypad .pin-keypad button {
+  position:relative; isolation:isolate; border:0; background:transparent;
+  -webkit-appearance:none; appearance:none; -webkit-tap-highlight-color:transparent;
+  outline:none; box-shadow:none; border-radius:22px; min-height:65px;
+  font-size:34px; font-weight:700; line-height:1;
+  font-variant-numeric:tabular-nums; touch-action:manipulation;
+  transition:transform 180ms cubic-bezier(.2,.8,.2,1);
+}
+.admin-login .admin-login-keypad .pin-keypad button:hover:not(:disabled),
+.admin-login .admin-login-keypad .pin-keypad button:active:not(:disabled) { background:transparent; box-shadow:none; }
+.admin-login .admin-login-keypad .pin-keypad button::before {
+  content:""; position:absolute; z-index:-1; width:56px; height:56px;
+  background:color-mix(in srgb,var(--admin-accent) 14%,transparent); border-radius:50%;
+  opacity:0; transform:scale(.42); pointer-events:none;
+  transition:transform .28s cubic-bezier(.16,1,.3,1),opacity .22s ease-out;
+}
+.admin-login .admin-login-keypad .pin-keypad button:active:not(:disabled) { transform:scale(.93); }
+.admin-login .admin-login-keypad .pin-keypad button:active:not(:disabled)::before { opacity:1; transform:scale(1); transition-duration:.12s; }
+.admin-login .admin-login-keypad .pin-keypad button:focus-visible { outline:none; }
+.admin-login .admin-login-keypad .pin-keypad button:focus-visible::after {
+  content:""; position:absolute; bottom:5px; width:24px; height:3px;
+  background:var(--admin-accent-strong); border-radius:2px;
+}
+.admin-login .admin-login-keypad .pin-keypad .key-icon svg { width:27px;height:27px; }
+.admin-login .admin-login-keypad .pin-keypad .key-icon:disabled { opacity:.32; }
+.admin-login .admin-login-keypad .pin-dots { margin:0 auto 25px; gap:13px; align-items:center; height:18px; }
+.admin-login .admin-login-keypad .pin-dots span {
+  flex:0 0 12px; width:12px;height:12px; border:0;
+  background:color-mix(in srgb,var(--admin-accent) 55%,transparent); transform:scale(.54);
+  transition:transform .16s cubic-bezier(.2,.8,.2,1),background-color .15s ease-out;
+}
+.admin-login .admin-login-keypad .pin-dots span.filled {
+  background:var(--admin-accent-strong); transform:scale(1);
+  animation:admin-pin-pop .33s cubic-bezier(.2,.8,.2,1) both;
+}
+.admin-login .admin-login-keypad .admin-login-error { min-height:36px; }
 .admin-integrated .overview-nav,.admin-integrated .overview-context { width:min(1180px,100%); margin-inline:auto; }
 .admin-integrated .overview-header { margin-bottom:16px; }
 .admin-integrated .overview-context { margin-top:20px; }
@@ -5710,7 +5740,7 @@ body:has(.admin-login) {
 .admin-integrated .overview-pv-plot, .admin-integrated .admin-chart-scrub svg { animation:admin-datain .26s ease-out both; }
 @keyframes admin-enter { from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:none} }
 @keyframes admin-datain { from{opacity:.3}to{opacity:1} }
-@keyframes admin-pin-pop { 0%{transform:scale(.65)}60%{transform:scale(1.28)}100%{transform:scale(1.08)} }
+@keyframes admin-pin-pop { 0%{transform:scale(.54)}56%{transform:scale(1.34)}78%{transform:scale(.95)}100%{transform:scale(1)} }
 @media (max-width:560px) {
   .admin-integrated .overview-header { align-items:center;gap:9px; }
   .admin-integrated .overview-header h1 { font-size:28px; }
@@ -5728,7 +5758,11 @@ body:has(.admin-login) {
 }
 @media (prefers-reduced-motion:reduce) {
   .admin-login .admin-login-card,.admin-login .pin-dots span.filled,.admin-integrated *, .admin-integrated *::before,.admin-integrated *::after { animation:none!important;transition:none!important; scroll-behavior:auto!important; }
-  .admin-login .pin-keypad button {transition:none;}
+  .admin-login .admin-login-keypad .pin-keypad button,
+  .admin-login .admin-login-keypad .pin-keypad button::before,
+  .admin-login .admin-login-keypad .pin-dots span {transition:none!important;}
+  .admin-login .admin-login-keypad .pin-keypad button:active:not(:disabled) {transform:none;}
+  .admin-login .admin-login-keypad .pin-dots.has-error {animation:none;}
 }
 
 .admin-integrated > .admin-operations { animation:none; }
