@@ -12,6 +12,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ChartLineUp,
+  CalendarIcon,
   Cloud,
   CaretDown,
   CaretLeft,
@@ -5099,6 +5100,16 @@ function AdminRecentActivity({data, error}) {
   </section>;
 }
 
+const LOADING_ICONS = [Gauge, CalendarIcon, ChartLineUp, Sparkle];
+
+function LoadingFeatureIcon() {
+  return <div className="loading-feature-icon" aria-hidden="true">
+    {LOADING_ICONS.map((Icon, index) => <span key={index} style={{ "--loading-icon-index": index }}>
+      <Icon size={32} strokeWidth={1.8} />
+    </span>)}
+  </div>;
+}
+
 function AdminApp() {
   const [status, setStatus] = useState("loading");
   const [password, setPassword] = useState("");
@@ -5132,6 +5143,27 @@ function AdminApp() {
   const [snapshotAction, setSnapshotAction] = useState("");
   const [snapshotNotice, setSnapshotNotice] = useState(null);
   useVisitTracking("/data");
+
+  useEffect(() => {
+    // Safari may mark mouse/programmatically focused controls :focus-visible.
+    // Distinguish true keyboard navigation from pointer/escape before styles apply.
+    const root = document.documentElement;
+    const usePointer = () => { root.dataset.adminInput = "pointer"; };
+    const onKeyboard = event => {
+      if (event.key === "Escape") usePointer();
+      else if (event.key === "Tab" || (!isEditingText(event.target) &&
+        ["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Enter"," "].includes(event.key))) {
+        root.dataset.adminInput = "keyboard";
+      }
+    };
+    document.addEventListener("pointerdown", usePointer, true);
+    document.addEventListener("keydown", onKeyboard, true);
+    return () => {
+      document.removeEventListener("pointerdown", usePointer, true);
+      document.removeEventListener("keydown", onKeyboard, true);
+      delete root.dataset.adminInput;
+    };
+  }, []);
 
   useEffect(() => {
     document.title = "数据后台 | 体重日历";
@@ -5303,7 +5335,7 @@ function AdminApp() {
   };
 
   if (status === "loading") {
-    return <main className="admin-login"><div className="admin-login-card"><div className="loading-calendar" /><p>正在读取后台...</p></div></main>;
+    return <main className="admin-login"><div className="admin-login-card admin-loading" role="status"><LoadingFeatureIcon /><p>正在读取后台...</p></div></main>;
   }
 
   if (status === "overview-error") {
@@ -5465,8 +5497,8 @@ function CalendarRoot() {
 
   if (screen === "loading") {
     return (
-      <main className="loading-screen" data-theme={demoData.account.theme} data-font={demoData.account.fontStyle}>
-        <div className="loading-calendar" aria-hidden="true" />
+      <main className="loading-screen" data-theme={demoData.account.theme} data-font={demoData.account.fontStyle} role="status">
+        <LoadingFeatureIcon />
         <p>正在打开你的日历...</p>
       </main>
     );

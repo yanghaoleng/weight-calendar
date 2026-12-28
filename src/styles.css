@@ -388,17 +388,55 @@ button:active:not(:disabled) {
   display: grid;
   place-content: center;
   justify-items: center;
-  gap: 18px;
+  gap: 12px;
   color: var(--muted);
 }
 
-.loading-calendar {
-  width: 52px;
-  height: 56px;
-  border: 2px solid var(--line);
-  border-radius: 14px;
-  background: var(--surface);
-  box-shadow: inset 0 13px 0 color-mix(in srgb, var(--accent) 18%, var(--surface));
+.loading-screen p { margin:0; }
+
+.admin-login .admin-loading {
+  display:grid;
+  justify-items:center;
+  gap:12px;
+  inline-size:min(330px,100%);
+}
+.admin-login .admin-loading > p { margin:0; }
+
+.loading-feature-icon {
+  display:grid;
+  place-items:center;
+  inline-size:56px;
+  block-size:56px;
+  margin-inline:auto;
+  color:var(--accent);
+  pointer-events:none;
+}
+.loading-feature-icon > span {
+  display:grid;
+  place-items:center;
+  grid-area:1 / 1;
+  inline-size:40px;
+  block-size:40px;
+  opacity:0;
+  transform-origin:center;
+  animation:loading-feature-cycle 3.2s linear infinite;
+  animation-delay:calc(var(--loading-icon-index) * .8s);
+}
+.loading-feature-icon svg {
+  display:block;
+  inline-size:32px;
+  block-size:32px;
+}
+@keyframes loading-feature-cycle {
+  0%   { opacity:1; transform:translateY(2px) scale(.94); }
+  6%   { opacity:1; transform:translateY(-6px) scale(1.06); animation-timing-function:cubic-bezier(.2,.8,.2,1); }
+  13%  { opacity:1; transform:translateY(0) scale(1); }
+  19%  { opacity:1; transform:translateY(0) scale(1); }
+  25%,100% { opacity:0; transform:translateY(-4px) scale(.92); }
+}
+@media (prefers-reduced-motion:reduce) {
+  .loading-feature-icon > span { animation:none!important; transform:none; opacity:0; }
+  .loading-feature-icon > span:first-child { opacity:1; }
 }
 
 .app-shell {
@@ -5578,22 +5616,32 @@ body:has(.admin-login) {
 @media (max-width:980px) { .overview-grid.overview-adoption { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @media (max-width:760px) { .overview-grid.overview-adoption { grid-template-columns:1fr; } }
 
-/* Design acceptance for /data: browser-native focus/tap chrome is not our focus
-   indicator. Restore an authored, high-contrast ring for keyboard navigation. */
+/* /data has authored keyboard indicators, not Safari's focus rectangles.
+   Pointer interactions and Escape do not leave an outline behind. */
 :is(.admin-shell, .admin-login),
-:is(.admin-shell, .admin-login) :is(a, button, input, textarea, select, summary, [tabindex], [role="tab"], [role="button"]) {
+:is(.admin-shell, .admin-login) * {
   -webkit-tap-highlight-color: transparent;
 }
-:is(.admin-shell, .admin-login) :is(a, button, input, textarea, select, summary, [tabindex], [role="tab"], [role="button"]):focus {
-  outline: none;
+:is(.admin-shell, .admin-login):focus,
+:is(.admin-shell, .admin-login) :focus {
+  outline: none !important;
 }
-:is(.admin-shell, .admin-login) :is(a, button, input, textarea, select, summary, [tabindex], [role="tab"], [role="button"]):focus-visible {
-  outline: 2px solid var(--admin-accent-strong, #5d3f1e);
-  outline-offset: 3px;
+html:not([data-admin-input="pointer"]) :is(.admin-shell, .admin-login)
+  :is(a,button,input,textarea,select,summary,[tabindex],[role="tab"],[role="button"]):not([tabindex="-1"]):focus-visible,
+html[data-admin-input="keyboard"] :is(.admin-shell, .admin-login)
+  :is(a,button,input,textarea,select,summary,[tabindex],[role="tab"],[role="button"]):not([tabindex="-1"]):focus {
+  box-shadow:inset 0 -2px 0 var(--admin-accent-strong, #5d3f1e);
+}
+html[data-admin-input="pointer"] .admin-shell :is(input,textarea,select):focus-visible {
+  box-shadow:none;
 }
 @media (forced-colors: active) {
-  :is(.admin-shell, .admin-login) :is(a, button, input, textarea, select, summary, [tabindex], [role="tab"], [role="button"]):focus-visible {
-    outline-color: Highlight;
+  html:not([data-admin-input="pointer"]) :is(.admin-shell, .admin-login)
+    :is(a,button,input,textarea,select,summary,[tabindex],[role="tab"],[role="button"]):not([tabindex="-1"]):focus-visible,
+  html[data-admin-input="keyboard"] :is(.admin-shell, .admin-login)
+    :is(a,button,input,textarea,select,summary,[tabindex],[role="tab"],[role="button"]):not([tabindex="-1"]):focus {
+      outline:2px solid Highlight !important;
+      outline-offset:-2px;
   }
 }
 .admin-chart-scrub {
@@ -5684,8 +5732,9 @@ body:has(.admin-login) {
 }
 .admin-login .admin-login-keypad .pin-keypad button:active:not(:disabled) { transform:scale(.93); }
 .admin-login .admin-login-keypad .pin-keypad button:active:not(:disabled)::before { opacity:1; transform:scale(1); transition-duration:.12s; }
-.admin-login .admin-login-keypad .pin-keypad button:focus-visible { outline:none; }
-.admin-login .admin-login-keypad .pin-keypad button:focus-visible::after {
+.admin-login .admin-login-keypad .pin-keypad button:focus { outline:none; box-shadow:none !important; }
+html:not([data-admin-input="pointer"]) .admin-login .admin-login-keypad .pin-keypad button:focus-visible::after,
+html[data-admin-input="keyboard"] .admin-login .admin-login-keypad .pin-keypad button:focus::after {
   content:""; position:absolute; bottom:5px; width:24px; height:3px;
   background:var(--admin-accent-strong); border-radius:2px;
 }

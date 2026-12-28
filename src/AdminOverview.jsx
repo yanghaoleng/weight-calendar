@@ -255,17 +255,20 @@ function PasswordHabits({ data }) {
     ? "任一类别不足 5 次，比例暂不展示。"
     : "新统计待积累，历史未回溯。";
   return <section id="overview-password-habits" className="admin-section overview-section" aria-labelledby="password-habits-heading">
-    <div className="admin-section-title"><h2 id="password-habits-heading">密码习惯</h2><span>匿名设置次数 · {data.startedDay || "待启用"} 起</span></div>
-    <p>仅统计注册或实际修改密码成功的设置次数，不是用户人数；不含登录、错误尝试、管理密码、原密码再次设置，也不补算历史。</p>
-    <div className="overview-grid overview-usage">
-      <article><h3>密码位数</h3><p>四位数与六位数各占多少。</p>
+    <div className="admin-section-title"><h2 id="password-habits-heading">密码习惯</h2><span>新设统计 · {data.startedDay || "待启用"} 起</span></div>
+    <p>现存账户位数仅估算当前分布；新增统计仅计算注册或实际修改密码成功的设置次数，不是用户人数，不含登录、失败、后台管理密码和重复设置。历史日期形态不回溯。</p>
+    <div className="overview-grid">
+      <article><h3>现存注册账户位数</h3><p>仅按现有加密封装的固定长度估算，不解密、不包含本地匿名客户端，不代表过去的设置次数。</p>
+        {data.currentLength?.status==="ok"?<><p className="overview-sample">已识别 {count.format(data.currentLength.coverage.known)} / {count.format(data.currentLength.coverage.total)} 个现存注册账户</p><Bars data={data.currentLength} unit="个账户"/></>:<p className="overview-empty">{data.currentLength?.status === "protected" ? "样本或补集不足，暂不展示。" : "暂无可识别的封装长度。"}</p>}
+      </article>
+      <article><h3>新设密码位数</h3><p>四位数与六位数各占多少。</p>
         {data.length.status==="ok"?<Bars data={data.length} unit="次"/>:<p className="overview-empty">{guidance(data.length)}</p>}
       </article>
       <article><h3>日期形态</h3><p>四位兼容月日、两位年份＋月份；六位兼容四位年份＋月份、两位年份＋月日。年份按 1900–2099 的可能范围校验公历，存在多个匹配仅计一次。日期形态不等于生日。</p>
         {data.dateShape.status==="ok"?<Bars data={data.dateShape} unit="次"/>:<p className="overview-empty">{guidance(data.dateShape)}</p>}
       </article>
     </div>
-    <p className="overview-trend-privacy">两组数据仅保存分开累加的匿名总量，不记录原密码、用户标识、单次日期或交叉分类。任一类别不足 {data.minimumGroup} 次时隐藏整组比例。</p>
+    <p className="overview-trend-privacy">新设密码两组数据仅保存分开累加的匿名总量，不记录原密码、用户标识、单次日期或交叉分类。任一类别不足 {data.minimumGroup} 次时隐藏整组比例。</p>
   </section>;
 }
 export default function AdminOverview({ data, error }) {

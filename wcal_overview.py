@@ -432,12 +432,30 @@ def _passcode_habits(conn):
         if min(a,b) < minimum: return {"status":"protected"}
         return {"status":"ok", "sample":a+b,
                 "bins":[{"label":labels[0],"count":a}, {"label":labels[1],"count":b}]}
+    # The v1 credential envelope uses 1 version byte + 16-byte random nonce
+    # + N ASCII bytes of ciphertext (no padding) + 32-byte authentication tag.
+    # Base64 URL encoding makes 4 digits 72 characters, 6 digits 76 characters.
+    # SQL counts string lengths only, never outputs, decrypts, verifies or
+    # reads individual ciphertexts, and cannot recover date shape.
+    total,hist4,hist6=conn.execute("""
+        SELECT COUNT(*), COALESCE(SUM(length(passcode_ciphertext)=72),0),
+            COALESCE(SUM(length(passcode_ciphertext)=76),0) FROM users
+    """).fetchone()
+    historical=split(hist4,hist6,("4 位","6 位"))
+    unknown=total-hist4-hist6
+    if historical["status"]=="ok" and unknown in range(1,minimum):
+        # Do not disclose a tiny residual by subtracting known counts.
+        historical={"status":"protected"}
+    if historical["status"]=="ok":
+        historical["coverage"]={"known":hist4+hist6,"total":total}
     if row is None:
-        return {"startedDay":None,"minimumGroup":minimum,"length":{"status":"no_data"},"dateShape":{"status":"no_data"}}
+        return {"startedDay":None,"minimumGroup":minimum,"length":{"status":"no_data"},
+                "dateShape":{"status":"no_data"},"currentLength":historical}
     start,l4,l6,dated,other=row
     return {"startedDay":start,"minimumGroup":minimum,
             "length":split(l4,l6,("4 位","6 位")),
-            "dateShape":split(dated,other,("日期类","非日期类"))}
+            "dateShape":split(dated,other,("日期类","非日期类")),
+            "currentLength":historical}
 
 
 def aggregate_overview(conn, today, zone, *, now=None):

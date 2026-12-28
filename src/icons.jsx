@@ -32,6 +32,7 @@ export const ArrowsLeftRight = withWeight(Iconoir.Repeat);
 export const ArrowLeft = withWeight(Iconoir.ArrowLeft);
 export const ArrowRight = withWeight(Iconoir.ArrowRight);
 export const ChartLineUp = withWeight(Iconoir.GraphUp);
+export const CalendarIcon = withWeight(Iconoir.Calendar);
 export const Cloud = withWeight(Iconoir.Cloud);
 export const CaretDown = withWeight(Iconoir.NavArrowDown);
 export const CaretLeft = withWeight(Iconoir.NavArrowLeft);

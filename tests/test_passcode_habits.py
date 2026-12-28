@@ -55,6 +55,20 @@ class PasswordHabitsTests(unittest.TestCase):
         with self.db.connect() as c:
             self.assertEqual([r[1] for r in c.execute("PRAGMA table_info(passcode_habits)")],
                              ["id","started_day","length4","length6","date_compatible","non_date"])
+    def test_existing_length_metadata_only_and_small_residual_protected(self):
+        # Synthetic fixed-size envelope shapes, no credential material read.
+        with self.db.connect() as c:
+            for i in range(12):
+                c.execute("""INSERT INTO users(passcode_lookup,passcode_salt,passcode_hash,
+                    passcode_ciphertext,created_at,updated_at) VALUES(?,?,?,?,?,?)""",
+                    (f"shape-{i}","fake","fake","X"*(72 if i<7 else 76),"2026-12-01","2026-12-01"))
+            o=_passcode_habits(c)
+            self.assertEqual(o["currentLength"]["bins"],[{"label":"4 位","count":7},{"label":"6 位","count":5}])
+            self.assertEqual(o["currentLength"]["coverage"],{"known":12,"total":12})
+            self.assertEqual(o["dateShape"]["status"],"no_data")
+            c.execute("""INSERT INTO users(passcode_lookup,passcode_salt,passcode_hash,passcode_ciphertext,
+                    created_at,updated_at) VALUES('unknown','fake','fake','X','2026-12-01','2026-12-01')""")
+            self.assertEqual(_passcode_habits(c)["currentLength"],{"status":"protected"})
     def test_no_backfill_existing_accounts_on_restart(self):
         with self.db.connect() as c:
             c.execute("""INSERT INTO users(passcode_lookup,passcode_salt,passcode_hash,passcode_ciphertext,created_at,updated_at)
