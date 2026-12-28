@@ -5861,3 +5861,7 @@ html[data-admin-input="keyboard"] .admin-login .admin-login-keypad .pin-keypad b
 .admin-recovery-panel .admin-recovery-error { margin-top:10px;color:var(--admin-danger); }
 @media (max-width:560px) { .admin-recovery-form { grid-template-columns:minmax(0,1fr) minmax(0,.7fr);gap:8px; }
   .admin-recovery-form button { grid-column:1/-1; } }
+
+.admin-weight-trend-meta { display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 7px; }
+.admin-weight-trend-meta > span { white-space:nowrap; }
+.admin-weight-trend-empty { margin:12px 0 0;color:var(--admin-muted);font-size:11px; }

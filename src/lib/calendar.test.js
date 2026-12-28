@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   calendarCells,
+  inclusiveDateSpan,
   formatWeight,
   maximumWeightInput,
   normalizeWeightUnit,
@@ -80,4 +81,15 @@ test("weight unit validation and input limits use kilograms as a safe fallback",
   assert.equal(maximumWeightInput("kg",300000),300);
   assert.ok(unitToGrams(maximumWeightInput("lb",300000),"lb")<=300000);
   assert.ok(unitToGrams(maximumWeightInput("st",300000),"st")<=300000);
+});
+
+test("inclusive calendar record span ignores viewing time zone and includes both endpoints", () => {
+  assert.equal(inclusiveDateSpan("2026-07-01","2026-12-26"),179);
+  assert.equal(inclusiveDateSpan("2026-12-26","2026-12-26"),1);
+  assert.equal(inclusiveDateSpan("2026-03-07","2026-03-09"),3);
+  assert.equal(inclusiveDateSpan("2024-02-28","2024-03-01"),3);
+  assert.equal(inclusiveDateSpan("2026-12-31","2027-01-01"),2);
+  assert.equal(inclusiveDateSpan("2026-02-30","2026-03-03"),null);
+  assert.equal(inclusiveDateSpan("2026-12-27","2026-12-26"),null);
+  assert.equal(inclusiveDateSpan(null,"2026-12-26"),null);
 });

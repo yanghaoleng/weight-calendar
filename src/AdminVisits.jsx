@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { formatKg } from "./lib/calendar.js";
+import { formatKg, inclusiveDateSpan } from "./lib/calendar.js";
 import ChartScrubber from "./ChartScrubber.jsx";
 
 const PAGE_LABELS = { calendar: "体重日历", settings: "设置", "ai-analysis": "AI 健康建议", "cloud-sync": "云端同步", donation: "打赏作者", about: "关于与隐私" };
@@ -178,8 +178,9 @@ function WeightTrend({ records }) {
     observer.observe(plot);
     return () => observer.disconnect();
   }, [hasRecords]);
-  if (!hasRecords) return null;
+  if (!hasRecords) return <p className="admin-weight-trend-empty">记录跨度 —</p>;
   const ordered = [...records].sort((left, right) => left.date.localeCompare(right.date));
+  const span = inclusiveDateSpan(ordered[0].date, ordered.at(-1).date);
   const values = ordered.map((record) => record.weightGrams / 1000);
   const low = Math.min(...values);
   const high = Math.max(...values);
@@ -204,7 +205,11 @@ function WeightTrend({ records }) {
           {plotPoints.map((p, i) => <circle key={p.label + i} cx={p.x} cy={p.y} r="3.2" />)}
         </ChartScrubber>
       </div>
-      <small>{ordered[0].date}　→　{ordered.at(-1).date}　·　{ordered.length} 条记录</small>
+      <small className="admin-weight-trend-meta">
+        <span>{ordered[0].date} → {ordered.at(-1).date}</span>
+        <span>· {ordered.length} 条记录</span>
+        <span title="首条至最新一条记录的自然日跨度（含首末日），不代表连续打卡">· 记录跨度 {span == null ? "—" : `${span} 天`}</span>
+      </small>
     </div>
   );
 }

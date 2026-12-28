@@ -21,6 +21,20 @@ export function parseDateKey(value) {
   return date;
 }
 
+// Calendar date keys already represent the app's day, not a timestamp.
+// Compare UTC midnights solely as Gregorian day numbers to avoid offset/DST
+// shifts when viewed from another time zone. Count both endpoints.
+export function inclusiveDateSpan(first, last) {
+  const dayNumber = value => {
+    if (typeof value !== "string" || !DATE_PATTERN.test(value)) return null;
+    const ms = Date.parse(value + "T00:00:00Z");
+    if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 10) !== value) return null;
+    return ms / 86400000;
+  };
+  const a = dayNumber(first), b = dayNumber(last);
+  return a === null || b === null || b < a ? null : b - a + 1;
+}
+
 export function startOfMonth(date) {
   return new Date(date.getFullYear(), date.getMonth(), 1);
 }
