@@ -466,6 +466,43 @@ def validate_passcode(passcode: object) -> str:
     return passcode
 
 
+def date_compatible_passcode(passcode: str) -> bool:
+    """Recognize compatible calendar shapes, not an actual birthday or age.
+    Only called with the current, already validated input during setting.
+    A two-digit year may represent either 1900–1999 or 2000–2099.
+    Month/day alone may be valid in a leap year (February 29).
+    """
+    def valid_day(year, month, day):
+        try:
+            date(year, month, day)
+            return True
+        except ValueError:
+            return False
+
+    if len(passcode) == 4:
+        return (valid_day(2000, int(passcode[:2]), int(passcode[2:]))
+                or 1 <= int(passcode[2:]) <= 12)
+    if len(passcode) == 6:
+        year, month = int(passcode[:4]), int(passcode[4:])
+        y, m, day = int(passcode[:2]), int(passcode[2:4]), int(passcode[4:])
+        return ((1900 <= year <= 2099 and 1 <= month <= 12)
+                or valid_day(1900+y,m,day) or valid_day(2000+y,m,day))
+    return False
+
+
+def increment_passcode_habit(connection, passcode: str) -> None:
+    # One fixed aggregate row. No event, raw value, identity, timestamp,
+    # hash, or cross-tab is created. Called inside the credential transaction.
+    four = int(len(passcode) == 4)
+    date_like = int(date_compatible_passcode(passcode))
+    connection.execute("""
+        UPDATE passcode_habits SET
+          length4=length4+?, length6=length6+?,
+          date_compatible=date_compatible+?, non_date=non_date+?
+        WHERE id=1
+    """, (four, 1-four, date_like, 1-date_like))
+
+
 def validate_phone_last4(phone_last4: object) -> str:
     if not isinstance(phone_last4, str) or not PHONE_LAST4_PATTERN.fullmatch(phone_last4):
         raise AppError("请输入手机号后四位")
@@ -1157,6 +1194,15 @@ class Database:
             # AI analytics contains successful-response counters only; no report
             # content, input data, raw identity, IP, or credential ever enters it.
             connection.executescript("""
+                CREATE TABLE IF NOT EXISTS passcode_habits (
+                    id INTEGER PRIMARY KEY CHECK(id=1),
+                    started_day TEXT NOT NULL,
+                    length4 INTEGER NOT NULL DEFAULT 0 CHECK(length4 >= 0),
+                    length6 INTEGER NOT NULL DEFAULT 0 CHECK(length6 >= 0),
+                    date_compatible INTEGER NOT NULL DEFAULT 0 CHECK(date_compatible >= 0),
+                    non_date INTEGER NOT NULL DEFAULT 0 CHECK(non_date >= 0),
+                    CHECK(length4+length6=date_compatible+non_date)
+                );
                 CREATE TABLE IF NOT EXISTS ai_success_meta (
                     id INTEGER PRIMARY KEY CHECK(id=1),
                     started_at TEXT NOT NULL
@@ -1173,6 +1219,8 @@ class Database:
                 );
             """)
             connection.execute("INSERT OR IGNORE INTO ai_success_meta (id,started_at) VALUES (1,?)", (iso_now(),))
+            connection.execute("INSERT OR IGNORE INTO passcode_habits (id,started_day) VALUES (1,?)",
+                               (local_today().isoformat(),))
             connection.execute("DELETE FROM ai_success_subject_daily WHERE usage_day < ?",
                                ((local_today() - timedelta(days=40)).isoformat(),))
         self.purge_expired_archived_accounts()
@@ -1744,6 +1792,7 @@ class Database:
                         timestamp,
                     ),
                 )
+                increment_passcode_habit(connection, passcode)
                 return int(cursor.lastrowid)
         except sqlite3.IntegrityError as exc:
             raise DuplicatePasscode("这个密码已经有账户") from exc
@@ -1802,6 +1851,12 @@ class Database:
         salt = secrets.token_bytes(16)
         try:
             with self.connect() as connection:
+                connection.execute("BEGIN IMMEDIATE")
+                lookup = self._lookup(new_passcode)
+                unchanged = connection.execute(
+                    "SELECT EXISTS(SELECT 1 FROM users WHERE id=? AND passcode_lookup=?)",
+                    (user_id, lookup),
+                ).fetchone()[0]
                 cursor = connection.execute(
                     """
                     UPDATE users
@@ -1810,7 +1865,7 @@ class Database:
                     WHERE id = ?
                     """,
                     (
-                        self._lookup(new_passcode),
+                        lookup,
                         salt.hex(),
                         self._hash_passcode(new_passcode, salt),
                         self._encrypt_passcode(new_passcode),
@@ -1820,6 +1875,8 @@ class Database:
                 )
                 if cursor.rowcount == 0:
                     raise Unauthorized("账户不存在")
+                if not unchanged:
+                    increment_passcode_habit(connection, new_passcode)
         except sqlite3.IntegrityError as exc:
             raise DuplicatePasscode("这个密码已经有账户") from exc
         return self.payload(user_id)

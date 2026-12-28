@@ -250,6 +250,24 @@ function AiAnalytics({ data }) {
     <p className="overview-trend-privacy">按北京时间；请求身份为匿名请求标识，跨设备或本地转云端可能重复。过小样本合并或隐藏。看板不读取报告正文。</p>
   </section>;
 }
+function PasswordHabits({ data }) {
+  const guidance = value => value.status === "protected"
+    ? "任一类别不足 5 次，比例暂不展示。"
+    : "新统计待积累，历史未回溯。";
+  return <section id="overview-password-habits" className="admin-section overview-section" aria-labelledby="password-habits-heading">
+    <div className="admin-section-title"><h2 id="password-habits-heading">密码习惯</h2><span>匿名设置次数 · {data.startedDay || "待启用"} 起</span></div>
+    <p>仅统计注册或实际修改密码成功的设置次数，不是用户人数；不含登录、错误尝试、管理密码、原密码再次设置，也不补算历史。</p>
+    <div className="overview-grid overview-usage">
+      <article><h3>密码位数</h3><p>四位数与六位数各占多少。</p>
+        {data.length.status==="ok"?<Bars data={data.length} unit="次"/>:<p className="overview-empty">{guidance(data.length)}</p>}
+      </article>
+      <article><h3>日期形态</h3><p>四位兼容月日、两位年份＋月份；六位兼容四位年份＋月份、两位年份＋月日。年份按 1900–2099 的可能范围校验公历，存在多个匹配仅计一次。日期形态不等于生日。</p>
+        {data.dateShape.status==="ok"?<Bars data={data.dateShape} unit="次"/>:<p className="overview-empty">{guidance(data.dateShape)}</p>}
+      </article>
+    </div>
+    <p className="overview-trend-privacy">两组数据仅保存分开累加的匿名总量，不记录原密码、用户标识、单次日期或交叉分类。任一类别不足 {data.minimumGroup} 次时隐藏整组比例。</p>
+  </section>;
+}
 export default function AdminOverview({ data, error }) {
   return (
     <>
@@ -297,6 +315,7 @@ export default function AdminOverview({ data, error }) {
         </section>
 
         {data.aiAnalytics && <AiAnalytics data={data.aiAnalytics} />}
+        {data.passcodeHabits && <PasswordHabits data={data.passcodeHabits} />}
 
         {data.trafficBreakdown && <section id="overview-traffic" className="admin-section overview-section" aria-labelledby="traffic-heading">
           <div className="admin-section-title"><h2 id="traffic-heading">设备与地区</h2><span>{data.trafficBreakdown.start} – {data.trafficBreakdown.end}</span></div>

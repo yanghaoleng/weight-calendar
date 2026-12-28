@@ -180,7 +180,7 @@ class AuthTests(unittest.TestCase):
         for name in ("HttpOnly","SameSite=Strict","Secure"):
             self.assertIn(name,headers["Set-Cookie"])
         cookie=headers["Set-Cookie"].split(";")[0]
-        self.assertEqual(set(aggregate),{"body","styles","frequency","retention","asOf","timeZone","minimumGroup","weightTrends","pageVisits","cloudAdoption","trafficBreakdown","aiAnalytics"})
+        self.assertEqual(set(aggregate),{"body","styles","frequency","retention","asOf","timeZone","minimumGroup","weightTrends","pageVisits","cloudAdoption","trafficBreakdown","aiAnalytics","passcodeHabits"})
         self.assertNotIn("测试用户",json.dumps(aggregate,ensure_ascii=False))
         self.assertEqual(self.req("GET","/api/admin/overview",cookie=cookie)[2],aggregate)
         self.assertEqual(self.req("GET","/api/admin/overview?slice=one",cookie=cookie)[0],400)

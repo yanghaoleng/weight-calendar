@@ -5318,6 +5318,7 @@ function AdminApp() {
       ...(overview?.weightTrends ? [["overview-trends", "体重趋势", ChartLineUp]] : []),
       ["overview-usage", "使用与留存", Users],
       ...(overview?.aiAnalytics ? [["overview-ai", "AI 分析", Sparkle]] : []),
+      ...(overview?.passcodeHabits ? [["overview-password-habits", "密码习惯", LockKey]] : []),
       ...(overview?.trafficBreakdown ? [["overview-traffic", "设备与地区", Cloud]] : []),
       ["overview-style", "样式偏好", Heart], ["overview-operations", "用户管理与运维", GearSix]];
     return <main className="admin-shell admin-overview admin-integrated" aria-label="数据后台">

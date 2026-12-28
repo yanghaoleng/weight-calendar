@@ -420,6 +420,26 @@ def _ai_analytics(conn, today):
             "attempts":attempts,"success":success}
 
 
+def _passcode_habits(conn):
+    # Only the anonymous aggregate row is queried. No credentials or accounts
+    # are touched, and each marginal split is withheld if either category is
+    # below five (including true zero).
+    row = conn.execute("""SELECT started_day,length4,length6,date_compatible,non_date
+                          FROM passcode_habits WHERE id=1""").fetchone()
+    minimum = 5
+    def split(a, b, labels):
+        if a+b == 0: return {"status":"no_data"}
+        if min(a,b) < minimum: return {"status":"protected"}
+        return {"status":"ok", "sample":a+b,
+                "bins":[{"label":labels[0],"count":a}, {"label":labels[1],"count":b}]}
+    if row is None:
+        return {"startedDay":None,"minimumGroup":minimum,"length":{"status":"no_data"},"dateShape":{"status":"no_data"}}
+    start,l4,l6,dated,other=row
+    return {"startedDay":start,"minimumGroup":minimum,
+            "length":split(l4,l6,("4 位","6 位")),
+            "dateShape":split(dated,other,("日期类","非日期类"))}
+
+
 def aggregate_overview(conn, today, zone, *, now=None):
     """Reads only frozen, fixed-shape aggregate queries. No identifiers leave SQL."""
     if zone.key != TIME_ZONE:
@@ -513,6 +533,7 @@ def aggregate_overview(conn, today, zone, *, now=None):
         "timeZone": TIME_ZONE,
         "minimumGroup": MIN_GROUP,
         "aiAnalytics": _ai_analytics(conn,today),
+        "passcodeHabits": _passcode_habits(conn),
         "body": body,
         "weightTrends": _weight_trends(conn, today),
         "pageVisits": _page_visits(conn, today, zone, now or datetime.now(timezone.utc)),
